@@ -2644,3 +2644,2580 @@ The resulting image can be deployed to services such as Azure Container Apps, Az
 - `docker history` helps inspect image construction and layer sizes.
 - Smaller images can improve distribution efficiency and reduce unnecessary software.
 - Multi-stage builds are an important building block for production CI/CD pipelines.
+
+---
+
+# Lesson 8 - Container Security & Best Practices
+
+## 1. Lesson Overview
+
+The objective of this lesson was to understand and implement practical
+Docker container security mechanisms and combine them into a
+production-oriented container configuration.
+
+The lesson continued using the Go HTTP application created during
+Lesson 7 - Multi-stage Builds & Image Optimization.
+
+The existing application and Dockerfiles were preserved to demonstrate
+the progressive development of container security.
+
+### Learning Objectives
+
+- Understand root and non-root container execution.
+- Apply the principle of least privilege.
+- Scan Docker images for known vulnerabilities.
+- Remediate vulnerable operating system packages and application dependencies.
+- Implement container health checks.
+- Configure CPU and memory resource limits.
+- Understand Linux cgroups and resource enforcement.
+- Implement a read-only root filesystem.
+- Configure temporary writable filesystems using tmpfs.
+- Understand and restrict Linux capabilities.
+- Prevent privilege escalation through executable files.
+- Combine image-level and runtime-level security controls.
+- Validate a production-oriented Docker Compose configuration.
+- Test automatic container recovery.
+
+### Working Directory
+
+```bash
+cd ~/workspace/azure-learning-labs/docker/multistage-lab
+```
+
+---
+
+## 2. Lab 1 - Root vs Non-root Container Execution
+
+### 2.1 Security Principle
+
+By default, Docker containers may execute applications as the root user
+unless a different user is specified.
+
+The root user has UID 0.
+
+Running an application as root increases the potential impact of a
+security vulnerability.
+
+Container root is not automatically equivalent to unrestricted host
+root because Docker applies namespaces, capabilities and other
+security mechanisms.
+
+Nevertheless, applications should normally execute as non-root users
+unless elevated privileges are explicitly required.
+
+This follows the principle of least privilege.
+
+### 2.2 Inspecting the Existing Image
+
+```bash
+docker run --rm devops-go:multi whoami
+docker run --rm devops-go:multi id
+```
+
+Command explanation:
+
+- `docker run`: creates and starts a container.
+- `--rm`: automatically removes the container after execution.
+- `devops-go:multi`: the existing multi-stage image.
+- `whoami`: displays the current username.
+- `id`: displays the user ID, group ID and group memberships.
+
+Observed result:
+
+```text
+root
+uid=0(root) gid=0(root)
+```
+
+The application image used root as its default runtime user.
+
+### 2.3 Creating a Non-root Dockerfile
+
+A new Dockerfile named `Dockerfile.secure` was created.
+
+```dockerfile
+# Stage 1 - Build the application
+FROM golang:1.23-alpine AS builder
+
+WORKDIR /app
+
+COPY go.mod main.go ./
+
+RUN CGO_ENABLED=0 go build -o server .
+
+# Stage 2 - Run the application
+FROM alpine:3.21
+
+RUN addgroup -S -g 10001 appgroup && \
+    adduser -S -D -H -u 10001 -G appgroup appuser
+
+WORKDIR /app
+
+COPY --from=builder /app/server ./server
+
+USER appuser
+
+EXPOSE 8080
+
+CMD ["./server"]
+```
+
+### 2.4 User and Group Configuration
+
+```dockerfile
+RUN addgroup -S -g 10001 appgroup && \
+    adduser -S -D -H -u 10001 -G appgroup appuser
+```
+
+Explanation:
+
+- `addgroup`: creates a Linux group.
+- `-S`: creates a system group or system user.
+- `-g 10001`: assigns the group ID.
+- `adduser`: creates a Linux user.
+- `-D`: does not assign a password.
+- `-H`: does not create a home directory.
+- `-u 10001`: assigns the user ID.
+- `-G appgroup`: assigns the user's primary group.
+- `&&`: executes the second command only if the first succeeds.
+
+UID and GID 10001 were selected explicitly for this application.
+
+These numbers identify the user and group. They do not automatically
+grant any special permissions.
+
+### 2.5 USER Instruction
+
+```dockerfile
+USER appuser
+```
+
+The USER instruction defines the default user for subsequent RUN
+instructions and for the application executed when a container starts.
+
+The application binary remains owned by root.
+
+This allows the non-root application user to execute the binary without
+being able to modify it.
+
+### 2.6 Building the Secure Image
+
+```bash
+docker build -f Dockerfile.secure -t devops-go:secure .
+```
+
+Explanation:
+
+- `-f`: selects the Dockerfile.
+- `-t`: assigns an image name and tag.
+- `.`: uses the current directory as the build context.
+
+### 2.7 Comparing Runtime Users
+
+```bash
+docker run --rm devops-go:multi whoami
+docker run --rm devops-go:multi id
+
+docker run --rm devops-go:secure whoami
+docker run --rm devops-go:secure id
+```
+
+Observed results:
+
+| Image | User | UID | GID |
+|---|---|---:|---:|
+| devops-go:multi | root | 0 | 0 |
+| devops-go:secure | appuser | 10001 | 10001 |
+
+### 2.8 Linux File Permissions
+
+```bash
+docker run --rm devops-go:secure ls -l /app/server
+```
+
+Observed permissions:
+
+```text
+-rwxr-xr-x    1 root root    7463260 /app/server
+```
+
+Permission structure:
+
+```text
+-  rwx  r-x  r-x
+```
+
+- First character: file type.
+- First permission group: owner permissions.
+- Second permission group: group permissions.
+- Third permission group: other users' permissions.
+
+Permission symbols:
+
+- `r`: read.
+- `w`: write.
+- `x`: execute.
+- `-`: permission not granted.
+
+Numeric representation:
+
+- Owner: 7 = read + write + execute.
+- Group: 5 = read + execute.
+- Others: 5 = read + execute.
+
+The resulting permission mode is 755.
+
+The appuser can read and execute the application binary but cannot
+modify it under the tested permissions.
+
+### 2.9 Testing Write Permissions
+
+Root container:
+
+```bash
+docker run --rm devops-go:multi \
+  sh -c 'touch /app/test.txt && ls -l /app/test.txt'
+```
+
+Result:
+
+```text
+-rw-r--r--    1 root root    0 /app/test.txt
+```
+
+Non-root container:
+
+```bash
+docker run --rm devops-go:secure \
+  sh -c 'touch /app/test.txt && ls -l /app/test.txt'
+```
+
+Result:
+
+```text
+touch: /app/test.txt: Permission denied
+```
+
+The non-root application user could not create files in the
+root-owned application directory.
+
+### 2.10 Application Validation
+
+```bash
+docker run -d \
+  --name devops-go-secure-test \
+  -p 8083:8080 \
+  devops-go:secure
+
+docker ps --filter name=devops-go-secure-test
+
+curl http://localhost:8083
+
+docker exec devops-go-secure-test id
+
+docker logs devops-go-secure-test
+```
+
+Observed HTTP response:
+
+```text
+Hello from Docker Multi-stage Build Lab!
+```
+
+The application successfully executed as UID 10001.
+
+Cleanup:
+
+```bash
+docker stop devops-go-secure-test
+docker rm devops-go-secure-test
+```
+
+---
+
+## 3. Lab 2 - Docker Image Security Scanning
+
+### 3.1 Vulnerability Scanning
+
+A container image may contain vulnerabilities in:
+
+- Operating system packages.
+- Runtime libraries.
+- Programming language dependencies.
+- Compiled application components.
+
+CVE stands for Common Vulnerabilities and Exposures.
+
+A CVE identifier references a publicly documented vulnerability.
+
+Vulnerability scanners compare detected software components and
+versions against vulnerability databases.
+
+Typical severity levels are:
+
+- CRITICAL
+- HIGH
+- MEDIUM
+- LOW
+- UNKNOWN
+
+A detected vulnerability does not automatically prove that the
+application is exploitable.
+
+Likewise, zero detected vulnerabilities does not guarantee complete
+application security.
+
+### 3.2 Installing Trivy
+
+Trivy was installed on the Ubuntu host using its APT repository.
+
+```bash
+sudo apt-get install wget gnupg
+
+wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
+  | gpg --dearmor \
+  | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+
+echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+  | sudo tee /etc/apt/sources.list.d/trivy.list
+
+sudo apt-get update
+
+sudo apt-get install trivy
+
+trivy --version
+```
+
+Explanation:
+
+- `wget`: downloads the repository signing key.
+- `-q`: enables quiet output.
+- `-O -`: writes the downloaded content to standard output.
+- `gpg --dearmor`: converts the key to binary keyring format.
+- `tee`: writes the content into the specified file.
+- `signed-by`: associates the repository with its signing key.
+- `apt-get update`: refreshes package repository metadata.
+- `apt-get install`: installs the requested package.
+
+Installed version:
+
+```text
+Version: 0.76.2
+```
+
+Trivy was installed on the host, not inside the application image.
+
+### 3.3 Initial Security Scan
+
+```bash
+trivy image devops-go:secure
+```
+
+The initial scan detected:
+
+| Component | Vulnerabilities |
+|---|---:|
+| Alpine Linux packages | 1 |
+| Go standard library | 60 |
+| Total | 61 |
+
+Severity distribution:
+
+| Severity | Findings |
+|---|---:|
+| CRITICAL | 1 |
+| HIGH | 25 |
+| MEDIUM | 32 |
+| LOW | 3 |
+
+The scanner also reported that the detected Alpine version was
+unsupported, which could reduce vulnerability detection coverage.
+
+### 3.4 Understanding Scan Results
+
+Important vulnerability report fields:
+
+- Library: affected software component.
+- Vulnerability: CVE identifier.
+- Severity: vulnerability severity classification.
+- Status: remediation status.
+- Installed Version: version detected inside the image.
+- Fixed Version: version containing the available fix.
+- Title: vulnerability description.
+
+A status of `fixed` indicates that a fix is available.
+It does not mean that the installed image has already been patched.
+
+### 3.5 Filtering High and Critical Vulnerabilities
+
+```bash
+trivy image \
+  --scanners vuln \
+  --severity HIGH,CRITICAL \
+  devops-go:secure
+```
+
+Explanation:
+
+- `--scanners vuln`: enables vulnerability scanning.
+- `--severity HIGH,CRITICAL`: displays only the selected severity levels.
+
+Observed result:
+
+```text
+HIGH: 25
+CRITICAL: 1
+Total: 26
+```
+
+### 3.6 Updating Base Images
+
+The original builder used Go 1.23 and the runtime used Alpine 3.21.
+
+A new Dockerfile named `Dockerfile.patched` was created.
+
+```dockerfile
+# Stage 1 - Build the application
+FROM golang:1.27.4-alpine AS builder
+
+WORKDIR /app
+
+COPY go.mod main.go ./
+
+RUN CGO_ENABLED=0 go build -o server .
+
+# Stage 2 - Run the application
+FROM alpine:3.24.4
+
+RUN addgroup -S -g 10001 appgroup && \
+    adduser -S -D -H -u 10001 -G appgroup appuser
+
+WORKDIR /app
+
+COPY --from=builder /app/server ./server
+
+USER appuser
+
+EXPOSE 8080
+
+CMD ["./server"]
+```
+
+Updating the Go builder was necessary because the Go standard library
+is compiled into the application binary.
+
+Updating only the Alpine runtime would not remediate vulnerabilities
+embedded in the compiled Go application.
+
+Build command:
+
+```bash
+docker build --pull --no-cache \
+  -f Dockerfile.patched \
+  -t devops-go:patched .
+```
+
+- `--pull`: checks for updated content associated with the selected
+  base image tags.
+- `--no-cache`: prevents reuse of cached build layers.
+
+### 3.7 Scanning the Patched Image
+
+```bash
+trivy image --scanners vuln devops-go:patched
+```
+
+Observed results:
+
+| Component | Findings |
+|---|---:|
+| Alpine Linux packages | 11 |
+| Go application binary | 0 |
+| Total | 11 |
+
+Severity distribution:
+
+- MEDIUM: 7
+- LOW: 4
+- HIGH: 0
+- CRITICAL: 0
+
+The updated Go compiler eliminated all previously detected Go
+vulnerabilities at the time of the scan.
+
+Remaining findings were associated with Alpine packages, including
+libcrypto3, libssl3 and zlib.
+
+### 3.8 Checking Available Package Updates
+
+```bash
+docker run --rm --user root devops-go:patched \
+  sh -c 'apk update && apk list --upgradable'
+```
+
+Explanation:
+
+- `--user root`: temporarily overrides the default non-root user.
+- `apk update`: refreshes Alpine repository metadata.
+- `apk list --upgradable`: lists packages with available upgrades.
+
+Available updates included:
+
+| Package | Installed | Available |
+|---|---|---|
+| apk-tools | 3.0.9-r0 | 3.0.11-r0 |
+| libapk | 3.0.9-r0 | 3.0.11-r0 |
+| libcrypto3 | 3.5.9-r0 | 3.5.9-r2 |
+| libssl3 | 3.5.9-r0 | 3.5.9-r2 |
+| zlib | 1.3.2-r1 | 1.4-r0 |
+
+This temporary container did not modify the original image.
+
+### 3.9 Creating the Hardened Image
+
+A new Dockerfile named `Dockerfile.hardened` was created.
+
+The following instruction was added immediately after the runtime
+FROM instruction:
+
+```dockerfile
+RUN apk upgrade --no-cache
+```
+
+This instruction upgrades installed Alpine packages during the image
+build.
+
+It is executed before switching to the non-root user because package
+management requires elevated permissions.
+
+Build:
+
+```bash
+docker build --pull --no-cache \
+  -f Dockerfile.hardened \
+  -t devops-go:hardened .
+```
+
+Scan:
+
+```bash
+trivy image --scanners vuln devops-go:hardened
+```
+
+Observed results:
+
+| Component | Findings |
+|---|---:|
+| Alpine Linux packages | 0 |
+| Go application binary | 0 |
+| Total | 0 |
+
+### 3.10 Verifying Installed Package Versions
+
+```bash
+docker run --rm devops-go:hardened \
+  apk list --installed libcrypto3 libssl3 zlib apk-tools libapk
+```
+
+The installed package versions matched the available upgraded versions
+identified during the previous test.
+
+### 3.11 Functional Validation
+
+```bash
+docker run -d \
+  --name devops-go-hardened-test \
+  -p 8084:8080 \
+  devops-go:hardened
+
+docker ps --filter name=devops-go-hardened-test
+
+curl http://localhost:8084
+
+docker exec devops-go-hardened-test id
+
+docker logs devops-go-hardened-test
+```
+
+The application returned the expected HTTP response and continued
+running as the non-root user.
+
+### 3.12 Security Gate Simulation
+
+A security gate is an automated validation step that prevents a
+pipeline from continuing when defined security requirements are not met.
+
+The policy selected for this lab was to reject images containing HIGH
+or CRITICAL vulnerability findings.
+
+```bash
+trivy image \
+  --scanners vuln \
+  --severity HIGH,CRITICAL \
+  --exit-code 1 \
+  devops-go:secure
+
+echo $?
+```
+
+Observed exit code:
+
+```text
+1
+```
+
+The original image failed the security gate.
+
+The hardened image was then tested:
+
+```bash
+trivy image \
+  --scanners vuln \
+  --severity HIGH,CRITICAL \
+  --exit-code 1 \
+  devops-go:hardened
+
+echo $?
+```
+
+Observed exit code:
+
+```text
+0
+```
+
+Explanation:
+
+- `--exit-code 1`: returns exit code 1 when matching findings exist.
+- `$?`: contains the exit code of the immediately preceding command.
+- Exit code 0: successful execution.
+- Non-zero exit code: failure or another unsuccessful condition.
+
+CI/CD systems can use these exit codes to prevent vulnerable images
+from progressing to deployment.
+
+The actual GitHub Actions integration will be covered in Lesson 10.
+
+### 3.13 Security Scan Comparison
+
+| Image | Detected vulnerabilities |
+|---|---:|
+| devops-go:secure | 61 |
+| devops-go:patched | 11 |
+| devops-go:hardened | 0 |
+
+All initially detected findings were eliminated at the time of the
+final scan.
+
+Package upgrades and vulnerability databases change over time.
+The results are therefore point-in-time observations.
+
+Using `apk upgrade` against a changing package repository also
+introduces a build reproducibility trade-off.
+
+Cleanup:
+
+```bash
+docker stop devops-go-hardened-test
+docker rm devops-go-hardened-test
+```
+
+---
+
+## 4. Lab 3 - Docker HEALTHCHECK
+
+### 4.1 Running vs Healthy
+
+A running container does not necessarily mean that its application
+is functioning correctly.
+
+Docker HEALTHCHECK provides an additional mechanism for periodically
+testing application functionality.
+
+Possible health states:
+
+- starting
+- healthy
+- unhealthy
+
+A standalone Docker container is not automatically restarted solely
+because its health status becomes unhealthy.
+
+### 4.2 Inspecting the Existing Image
+
+```bash
+docker image inspect devops-go:hardened \
+  --format '{{json .Config.Healthcheck}}'
+```
+
+Observed result:
+
+```text
+null
+```
+
+The image did not contain a health check.
+
+### 4.3 Checking Health Check Dependencies
+
+```bash
+docker run --rm devops-go:hardened \
+  sh -c 'command -v wget && wget --help'
+```
+
+The image already contained BusyBox wget at:
+
+```text
+/usr/bin/wget
+```
+
+The required quiet and spider options were available.
+
+### 4.4 Adding HEALTHCHECK
+
+A new Dockerfile named `Dockerfile.healthcheck` was created.
+
+The following instruction was added:
+
+```dockerfile
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget -q --spider http://127.0.0.1:8080/ || exit 1
+```
+
+Explanation:
+
+- `--interval=10s`: runs the regular health check every 10 seconds.
+- `--timeout=3s`: limits each check to three seconds.
+- `--start-period=5s`: provides an initial startup grace period.
+- `--retries=3`: marks the container unhealthy after three consecutive
+  counted failures.
+- `wget -q`: performs the request with quiet output.
+- `--spider`: checks the URL without saving the response body.
+- `127.0.0.1:8080`: accesses the application inside the container.
+- `|| exit 1`: returns a failure exit code if wget fails.
+
+Failures during the startup grace period are not counted unless
+a successful check has already completed.
+
+The health check runs in the container's environment using the
+configured runtime user.
+
+The health check CMD is separate from the main application CMD.
+
+### 4.5 Building and Inspecting the Image
+
+```bash
+docker build \
+  -f Dockerfile.healthcheck \
+  -t devops-go:healthcheck .
+```
+
+```bash
+docker image inspect devops-go:healthcheck \
+  --format '{{json .Config.Healthcheck}}' \
+  | python3 -m json.tool
+```
+
+Observed configuration:
+
+```json
+{
+    "Test": [
+        "CMD-SHELL",
+        "wget -q --spider http://127.0.0.1:8080/ || exit 1"
+    ],
+    "Interval": 10000000000,
+    "Timeout": 3000000000,
+    "StartPeriod": 5000000000,
+    "Retries": 3
+}
+```
+
+Docker represents these durations internally in nanoseconds.
+
+### 4.6 Testing a Healthy Container
+
+```bash
+docker run -d \
+  --name devops-go-healthcheck-test \
+  -p 127.0.0.1:8085:8080 \
+  devops-go:healthcheck
+
+docker ps --filter name=devops-go-healthcheck-test
+
+docker inspect devops-go-healthcheck-test \
+  --format '{{json .State.Health}}' \
+  | python3 -m json.tool
+```
+
+Observed results:
+
+- Container status: healthy.
+- FailingStreak: 0.
+- Health check exit code: 0.
+- Regular checks approximately ten seconds apart.
+
+### 4.7 Simulating an Unhealthy Container
+
+The same image was started with an intentionally incorrect health
+check port.
+
+```bash
+docker run -d \
+  --name devops-go-unhealthy-test \
+  -p 127.0.0.1:8086:8080 \
+  --health-cmd='wget -q --spider http://127.0.0.1:9999/ || exit 1' \
+  --health-interval=5s \
+  --health-timeout=3s \
+  --health-retries=3 \
+  --health-start-period=0s \
+  devops-go:healthcheck
+```
+
+Validation:
+
+```bash
+docker ps --filter name=devops-go-unhealthy-test
+
+curl http://localhost:8086
+
+docker inspect devops-go-unhealthy-test \
+  --format '{{json .State.Health}}' \
+  | python3 -m json.tool
+```
+
+Observed results:
+
+```text
+Status: unhealthy
+FailingStreak: 16
+ExitCode: 1
+Connection refused
+```
+
+However, the application continued returning:
+
+```text
+Hello from Docker Multi-stage Build Lab!
+```
+
+The health check was incorrectly configured, while the application
+itself remained functional.
+
+This demonstrated that health checks must accurately represent
+application health.
+
+### 4.8 Docker vs Kubernetes Health Checks
+
+Docker HEALTHCHECK is useful for standalone containers and Docker
+Compose environments.
+
+Kubernetes does not automatically use the Dockerfile HEALTHCHECK
+instruction as its application probe configuration.
+
+Kubernetes provides its own mechanisms:
+
+- Liveness probe: detects when a container should be restarted.
+- Readiness probe: determines whether a workload should receive traffic.
+- Startup probe: allows applications additional initialization time.
+
+These mechanisms will be covered during the Kubernetes and AKS phase.
+
+Cleanup:
+
+```bash
+docker stop devops-go-healthcheck-test devops-go-unhealthy-test
+
+docker rm devops-go-healthcheck-test devops-go-unhealthy-test
+
+docker ps
+```
+
+---
+
+## 5. Lab 4 - CPU and Memory Resource Limits
+
+### 5.1 Resource Isolation
+
+Without explicit resource limits, a container may consume a large
+portion of the resources available to the Docker host.
+
+Linux cgroups provide resource accounting and enforcement.
+
+Docker uses cgroups to configure container resource restrictions.
+
+Important Docker runtime options:
+
+| Option | Purpose |
+|---|---|
+| --cpus | CPU usage limit |
+| --memory | Memory limit |
+| --memory-swap | Combined memory and swap limit |
+| --cpu-shares | Relative CPU scheduling weight |
+| --cpuset-cpus | Restricts execution to selected CPUs |
+
+### 5.2 Inspecting Host Resources
+
+```bash
+docker info \
+  --format 'CPUs: {{.NCPU}} | Total Memory: {{.MemTotal}} bytes'
+
+nproc
+
+free -h
+```
+
+Observed environment:
+
+- Logical CPUs: 4.
+- Available Docker host memory: approximately 5.788 GiB.
+- Host swap: approximately 2 GiB.
+
+### 5.3 Container Without Explicit Resource Limits
+
+```bash
+docker run -d \
+  --name devops-go-unlimited \
+  -p 127.0.0.1:8087:8080 \
+  devops-go:healthcheck
+
+docker stats --no-stream devops-go-unlimited
+```
+
+Initial memory observation:
+
+```text
+2.727 MiB / 5.788 GiB
+```
+
+The container had no explicit memory limit and was constrained by
+the resources available to its environment.
+
+### 5.4 Container With Resource Limits
+
+```bash
+docker run -d \
+  --name devops-go-limited \
+  --cpus=0.5 \
+  --memory=128m \
+  --memory-swap=128m \
+  -p 127.0.0.1:8088:8080 \
+  devops-go:healthcheck
+```
+
+Explanation:
+
+- `--cpus=0.5`: allows CPU time equivalent to half of one logical CPU.
+- `--memory=128m`: limits memory to 128 MiB.
+- `--memory-swap=128m`: sets the combined memory and swap limit to
+  the same value, preventing additional swap usage.
+
+A CPU limit does not reserve a dedicated physical CPU.
+
+A memory limit does not preallocate the specified amount of memory.
+
+### 5.5 Comparing Resource Usage
+
+```bash
+docker stats --no-stream \
+  devops-go-unlimited \
+  devops-go-limited
+```
+
+Observed sample:
+
+| Container | Memory usage | Memory limit |
+|---|---:|---:|
+| Unlimited | 3.641 MiB | 5.788 GiB |
+| Limited | 1.750 MiB | 128 MiB |
+
+The different observed memory usage values do not prove that setting
+a memory limit automatically reduces application memory consumption.
+
+### 5.6 Inspecting Docker Resource Configuration
+
+```bash
+docker inspect devops-go-unlimited \
+  --format 'NanoCPUs={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}}'
+
+docker inspect devops-go-limited \
+  --format 'NanoCPUs={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}}'
+```
+
+Observed values:
+
+| Parameter | Unlimited | Limited |
+|---|---:|---:|
+| NanoCPUs | 0 | 500000000 |
+| Memory | 0 | 134217728 |
+| MemorySwap | 0 | 134217728 |
+
+One CPU corresponds to 1,000,000,000 NanoCPUs.
+
+128 MiB corresponds to:
+
+```text
+128 x 1024 x 1024 = 134217728 bytes
+```
+
+Zero in these Docker configuration fields indicates that no explicit
+limit was configured for the corresponding resource.
+
+### 5.7 Controlled CPU Load Test
+
+```bash
+docker exec -d devops-go-unlimited \
+  sh -c 'timeout 30 yes > /dev/null'
+
+docker exec -d devops-go-limited \
+  sh -c 'timeout 30 yes > /dev/null'
+
+docker stats --no-stream \
+  devops-go-unlimited \
+  devops-go-limited
+```
+
+Explanation:
+
+- `docker exec -d`: executes a command in the background.
+- `yes`: continuously generates output.
+- `> /dev/null`: discards the generated output.
+- `timeout 30`: limits the test duration to 30 seconds.
+
+Observed CPU usage:
+
+| Container | CPU usage |
+|---|---:|
+| Unlimited | 96.40% |
+| Limited | 48.60% |
+
+In this Docker statistics output, approximately 100% corresponds to
+one fully utilized logical CPU.
+
+The limited container was throttled near its configured 0.5 CPU limit.
+
+### 5.8 Inspecting the Cgroup Version
+
+```bash
+docker info \
+  --format 'Cgroup Version: {{.CgroupVersion}} | Cgroup Driver: {{.CgroupDriver}}'
+```
+
+Observed result:
+
+```text
+Cgroup Version: 2 | Cgroup Driver: systemd
+```
+
+### 5.9 Inspecting CPU Limits in the Linux Kernel
+
+```bash
+docker exec devops-go-unlimited \
+  cat /sys/fs/cgroup/cpu.max
+
+docker exec devops-go-limited \
+  cat /sys/fs/cgroup/cpu.max
+```
+
+Observed values:
+
+```text
+Unlimited: max 100000
+Limited:   50000 100000
+```
+
+The first value represents the CPU quota.
+
+The second value represents the scheduling period.
+
+Both numeric values are expressed in microseconds.
+
+The limited container can consume 50,000 microseconds of CPU time
+during a 100,000 microsecond scheduling period.
+
+```text
+50000 / 100000 = 0.5 CPU
+```
+
+### 5.10 Inspecting CPU Throttling
+
+```bash
+docker exec devops-go-unlimited \
+  cat /sys/fs/cgroup/cpu.stat
+
+docker exec devops-go-limited \
+  cat /sys/fs/cgroup/cpu.stat
+```
+
+Selected observed values:
+
+| Parameter | Unlimited | Limited |
+|---|---:|---:|
+| usage_usec | 31405893 | 16956828 |
+| nr_periods | 0 | 522 |
+| nr_throttled | 0 | 300 |
+| throttled_usec | 0 | 14484280 |
+
+Explanation:
+
+- `usage_usec`: cumulative CPU usage.
+- `user_usec`: CPU time spent in user mode.
+- `system_usec`: CPU time spent in kernel mode.
+- `nr_periods`: number of recorded CPU bandwidth enforcement periods.
+- `nr_throttled`: number of periods in which throttling occurred.
+- `throttled_usec`: cumulative reported throttling duration.
+
+Approximately 57.47% of the recorded periods for the limited
+container experienced throttling.
+
+This percentage does not represent the percentage of CPU performance
+lost.
+
+### 5.11 Inspecting Memory and Swap Limits
+
+```bash
+docker exec devops-go-unlimited \
+  cat /sys/fs/cgroup/memory.max
+
+docker exec devops-go-unlimited \
+  cat /sys/fs/cgroup/memory.swap.max
+
+docker exec devops-go-limited \
+  cat /sys/fs/cgroup/memory.max
+
+docker exec devops-go-limited \
+  cat /sys/fs/cgroup/memory.swap.max
+```
+
+Observed results:
+
+| Parameter | Unlimited | Limited |
+|---|---|---|
+| memory.max | max | 134217728 |
+| memory.swap.max | max | 0 |
+
+Docker's memory-swap configuration represents combined memory and
+swap capacity.
+
+The cgroups v2 memory.swap.max file represents the swap-only limit.
+
+### 5.12 Controlled Out-of-Memory Test
+
+A separate Python container was used to test memory enforcement.
+
+```bash
+docker run \
+  --name devops-oom-test \
+  --cpus=0.5 \
+  --memory=64m \
+  --memory-swap=64m \
+  python:3.13-alpine \
+  python -u -c 'print("Allocating 128 MiB of memory..."); data = bytearray(128 * 1024 * 1024); print("Allocation successful")'
+
+echo $?
+```
+
+Python command explanation:
+
+- `python -u`: disables output buffering.
+- `-c`: executes the supplied Python code.
+- `bytearray(...)`: allocates a writable byte array.
+- `128 * 1024 * 1024`: requests 128 MiB of memory.
+
+The container was limited to 64 MiB with no additional swap.
+
+Observed result:
+
+```text
+Allocating 128 MiB of memory...
+Exit code: 137
+```
+
+Exit code 137 is consistent with termination by SIGKILL:
+
+```text
+128 + 9 = 137
+```
+
+However, exit code 137 alone does not prove that an OOM event occurred.
+
+### 5.13 Investigating the OOM Event
+
+```bash
+docker inspect devops-oom-test \
+  --format '{{json .State}}' \
+  | python3 -m json.tool
+```
+
+Observed state:
+
+```text
+Status: exited
+ExitCode: 137
+OOMKilled: false
+```
+
+The OOMKilled field unexpectedly reported false.
+
+Additional investigation was required.
+
+```bash
+sudo dmesg -T \
+  | grep -Ei 'oom|out of memory|killed process' \
+  | tail -n 20
+```
+
+The Linux kernel reported a memory cgroup OOM event and termination
+of the Python process.
+
+Relevant kernel evidence included:
+
+```text
+constraint=CONSTRAINT_MEMCG
+Memory cgroup out of memory: Killed process 22457 (python)
+```
+
+The kernel log also contained the Docker container's cgroup identifier.
+
+```bash
+docker inspect devops-oom-test --format '{{.Id}}'
+```
+
+The container ID matched the cgroup identifier in the kernel log.
+
+Conclusion:
+
+The Linux kernel confirmed that the Python process was terminated
+because its memory cgroup limit was exceeded.
+
+The reason Docker reported OOMKilled=false was not established
+during this lab.
+
+This demonstrated the importance of correlating Docker metadata with
+Linux kernel evidence instead of relying on a single diagnostic field.
+
+Cleanup:
+
+```bash
+docker stop devops-go-unlimited devops-go-limited
+
+docker rm devops-go-unlimited devops-go-limited devops-oom-test
+
+docker ps -a
+```
+
+---
+
+## 6. Lab 5 - Read-only Filesystem
+
+### 6.1 Filesystem Security
+
+Docker normally provides a writable container layer.
+
+A read-only root filesystem prevents applications from modifying
+files in that filesystem.
+
+This reduces the ability of a compromised application to modify
+application binaries, configuration files and system files.
+
+A read-only root filesystem does not automatically make separate
+mounted filesystems read-only.
+
+### 6.2 Testing the Default Writable Filesystem
+
+```bash
+docker run --rm devops-go:healthcheck \
+  sh -c 'id && touch /tmp/test.txt && ls -l /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+-rw-r--r--    1 appuser appgroup    0 /tmp/test.txt
+```
+
+The non-root user could create files in /tmp.
+
+### 6.3 Enabling a Read-only Root Filesystem
+
+```bash
+docker run --rm --read-only devops-go:healthcheck \
+  sh -c 'id && touch /tmp/test.txt && ls -l /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+touch: /tmp/test.txt: Read-only file system
+```
+
+### 6.4 Testing Read-only Restrictions as Root
+
+```bash
+docker run --rm \
+  --read-only \
+  --user root \
+  devops-go:healthcheck \
+  sh -c 'id && touch /tmp/test.txt && ls -l /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+touch: /tmp/test.txt: Read-only file system
+```
+
+The root user was also prevented from writing to the read-only
+filesystem under the tested configuration.
+
+The two relevant error types are:
+
+- Permission denied: an operation is blocked by access permissions.
+- Read-only file system: the filesystem does not permit writes.
+
+### 6.5 Testing Application Functionality
+
+```bash
+docker run -d \
+  --name devops-go-readonly \
+  --read-only \
+  -p 127.0.0.1:8089:8080 \
+  devops-go:healthcheck
+
+docker ps --filter name=devops-go-readonly
+
+curl http://localhost:8089
+
+docker logs devops-go-readonly
+
+docker inspect devops-go-readonly \
+  --format 'ReadonlyRootfs={{.HostConfig.ReadonlyRootfs}}'
+```
+
+Observed results:
+
+```text
+ReadonlyRootfs=true
+Hello from Docker Multi-stage Build Lab!
+```
+
+The application also reached healthy status.
+
+The Go application did not require a writable root filesystem.
+
+### 6.6 Configuring tmpfs
+
+Some applications require temporary writable storage.
+
+A tmpfs mount provides a separate temporary, memory-backed filesystem.
+
+Depending on host configuration, tmpfs data may also use swap.
+
+```bash
+docker run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  devops-go:healthcheck \
+  sh -c 'id && touch /tmp/test.txt && ls -l /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+-rw-r--r--    1 appuser appgroup    0 /tmp/test.txt
+```
+
+Mount option explanation:
+
+| Option | Purpose |
+|---|---|
+| rw | Allows reading and writing |
+| noexec | Prevents direct execution of files |
+| nosuid | Disables set-user-ID and set-group-ID effects |
+| size=16m | Limits the filesystem to 16 MiB |
+
+The root filesystem remained read-only.
+
+Only the separately configured tmpfs mount provided the required
+temporary writable location for this application.
+
+### 6.7 Inspecting the tmpfs Mount
+
+```bash
+docker run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  devops-go:healthcheck \
+  sh -c 'mount | grep " on /tmp " && df -h /tmp'
+```
+
+Observed mount:
+
+```text
+tmpfs on /tmp type tmpfs (rw,nosuid,nodev,noexec,relatime,size=16384k)
+```
+
+Observed capacity:
+
+```text
+16.0M
+```
+
+Additional mount options:
+
+- `nodev`: prevents interpretation of device special files.
+- `relatime`: updates access timestamps according to relative
+  timestamp rules.
+
+The 16 MiB value is a maximum capacity, not a preallocated memory
+reservation.
+
+### 6.8 Testing noexec
+
+```bash
+docker run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  devops-go:healthcheck \
+  sh -c 'printf "#!/bin/sh\necho Hello\n" > /tmp/test.sh && chmod +x /tmp/test.sh && ls -l /tmp/test.sh && /tmp/test.sh'
+```
+
+Observed result:
+
+```text
+-rwxr-xr-x    1 appuser appgroup    21 /tmp/test.sh
+sh: /tmp/test.sh: Permission denied
+```
+
+The file could be created and marked executable.
+
+However, direct execution was blocked by the noexec mount option.
+
+The noexec option does not necessarily prevent an interpreter from
+reading a script as input.
+
+### 6.9 Testing tmpfs Persistence
+
+```bash
+docker run -d \
+  --name devops-go-tmpfs-test \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  devops-go:healthcheck
+
+docker exec devops-go-tmpfs-test \
+  sh -c 'echo "Temporary data" > /tmp/test.txt'
+
+docker exec devops-go-tmpfs-test ls -l /tmp/test.txt
+
+docker exec devops-go-tmpfs-test cat /tmp/test.txt
+```
+
+Observed content:
+
+```text
+Temporary data
+```
+
+The container was stopped and started again:
+
+```bash
+docker stop devops-go-tmpfs-test
+
+docker start devops-go-tmpfs-test
+
+docker exec devops-go-tmpfs-test ls -la /tmp
+
+docker exec devops-go-tmpfs-test cat /tmp/test.txt
+```
+
+Observed result:
+
+```text
+cat: can't open '/tmp/test.txt': No such file or directory
+```
+
+The tmpfs content was lost after the container stopped.
+
+The same container received a new temporary filesystem when restarted.
+
+### 6.10 Storage Comparison
+
+| Storage type | Main purpose | Survives container stop/start |
+|---|---|---|
+| Writable container layer | Container-local changes | Yes |
+| Docker volume | Persistent application data | Yes |
+| tmpfs | Temporary data | No |
+
+A writable container layer is removed when its container is removed.
+
+A Docker volume can survive container removal unless explicitly deleted.
+
+Cleanup:
+
+```bash
+docker stop devops-go-readonly devops-go-tmpfs-test
+
+docker rm devops-go-readonly devops-go-tmpfs-test
+
+docker ps -a
+```
+
+---
+
+## 7. Lab 6 - Linux Capabilities and Privileges
+
+### 7.1 Understanding Linux Capabilities
+
+Linux capabilities divide traditional root privileges into separate
+privileged operations.
+
+Instead of granting every administrative privilege, a process can
+receive only the specific privileges required for its operation.
+
+A user ID identifies the user executing a process.
+
+Capabilities determine which additional privileged operations that
+process may perform.
+
+These are separate security concepts.
+
+### 7.2 Important Capabilities
+
+| Capability | Purpose |
+|---|---|
+| CAP_CHOWN | Change file ownership |
+| CAP_NET_ADMIN | Perform network administration |
+| CAP_NET_BIND_SERVICE | Bind to privileged network ports where required |
+| CAP_NET_RAW | Use raw and packet sockets |
+| CAP_SYS_ADMIN | Perform a broad range of administrative operations |
+| CAP_SYS_TIME | Modify system time |
+| CAP_DAC_OVERRIDE | Bypass standard discretionary file permissions |
+
+CAP_SYS_ADMIN is particularly security-sensitive because it covers
+a broad range of administrative operations.
+
+### 7.3 Inspecting Root and Non-root Capabilities
+
+```bash
+echo "===== ROOT ====="
+
+docker run --rm --user root devops-go:healthcheck \
+  sh -c 'id && grep "^Cap" /proc/self/status'
+
+echo "===== NON-ROOT ====="
+
+docker run --rm devops-go:healthcheck \
+  sh -c 'id && grep "^Cap" /proc/self/status'
+```
+
+The grep command reads capability information from its own process
+status in this test.
+
+Observed capability masks:
+
+| Field | Root | Appuser |
+|---|---|---|
+| CapInh | 0 | 0 |
+| CapPrm | a80425fb | 0 |
+| CapEff | a80425fb | 0 |
+| CapBnd | a80425fb | a80425fb |
+| CapAmb | 0 | 0 |
+
+Leading zeros were omitted from this comparison table.
+
+Capability field explanation:
+
+- CapInh: inheritable capability set.
+- CapPrm: permitted capability set.
+- CapEff: currently effective capability set.
+- CapBnd: capability bounding set, which restricts capability
+  acquisition through applicable execution rules.
+- CapAmb: ambient capability set.
+
+The capability values are hexadecimal bitmasks.
+
+Each capability corresponds to a particular bit.
+
+### 7.4 Decoding Capability Masks
+
+The Ubuntu host already contained the capsh utility.
+
+```bash
+command -v capsh
+```
+
+Observed result:
+
+```text
+/usr/sbin/capsh
+```
+
+Decode command:
+
+```bash
+capsh --decode=00000000a80425fb
+```
+
+The root process had 14 default capabilities in the tested Docker
+configuration.
+
+| Capability | Purpose |
+|---|---|
+| CAP_CHOWN | Change file ownership |
+| CAP_DAC_OVERRIDE | Bypass discretionary file access checks |
+| CAP_FOWNER | Bypass certain file ownership restrictions |
+| CAP_FSETID | Preserve certain SUID and SGID bits |
+| CAP_KILL | Bypass certain signal permission checks |
+| CAP_SETGID | Change group identity |
+| CAP_SETUID | Change user identity |
+| CAP_SETPCAP | Manage certain process capability settings |
+| CAP_NET_BIND_SERVICE | Bind privileged ports where required |
+| CAP_NET_RAW | Use raw and packet sockets |
+| CAP_SYS_CHROOT | Change a process root directory |
+| CAP_MKNOD | Create special device files, subject to other restrictions |
+| CAP_AUDIT_WRITE | Write to the kernel audit log |
+| CAP_SETFCAP | Set file capabilities |
+
+The default capability set did not include CAP_SYS_ADMIN,
+CAP_NET_ADMIN or CAP_SYS_TIME.
+
+### 7.5 Dropping All Capabilities
+
+```bash
+docker run --rm \
+  --user root \
+  --cap-drop=ALL \
+  devops-go:healthcheck \
+  sh -c 'id && grep "^Cap" /proc/self/status'
+```
+
+Observed result:
+
+```text
+uid=0(root) gid=0(root)
+CapInh: 0000000000000000
+CapPrm: 0000000000000000
+CapEff: 0000000000000000
+CapBnd: 0000000000000000
+CapAmb: 0000000000000000
+```
+
+The process remained root but had no capabilities.
+
+It retained ordinary permissions associated with its user identity
+and file ownership.
+
+This does not make root equivalent to a non-root user.
+
+### 7.6 Selectively Adding a Capability
+
+```bash
+docker run --rm \
+  --user root \
+  --cap-drop=ALL \
+  --cap-add=CHOWN \
+  devops-go:healthcheck \
+  sh -c 'id && grep "^Cap" /proc/self/status'
+```
+
+Observed result:
+
+```text
+CapInh: 0000000000000000
+CapPrm: 0000000000000001
+CapEff: 0000000000000001
+CapBnd: 0000000000000001
+CapAmb: 0000000000000000
+```
+
+Only CAP_CHOWN was restored.
+
+### 7.7 Testing File Ownership Without CAP_CHOWN
+
+```bash
+docker run --rm \
+  --user root \
+  --cap-drop=ALL \
+  devops-go:healthcheck \
+  sh -c 'touch /tmp/test.txt && ls -l /tmp/test.txt && chown 10001:10001 /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+-rw-r--r--    1 root root    0 /tmp/test.txt
+chown: /tmp/test.txt: Operation not permitted
+```
+
+The root process could create the file but could not transfer
+ownership to another user.
+
+### 7.8 Testing File Ownership With CAP_CHOWN
+
+```bash
+docker run --rm \
+  --user root \
+  --cap-drop=ALL \
+  --cap-add=CHOWN \
+  devops-go:healthcheck \
+  sh -c 'touch /tmp/test.txt && ls -l /tmp/test.txt && chown 10001:10001 /tmp/test.txt && ls -l /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+-rw-r--r--    1 root root          0 /tmp/test.txt
+-rw-r--r--    1 appuser appgroup   0 /tmp/test.txt
+```
+
+The ownership change succeeded after restoring only the required
+capability.
+
+This demonstrated the principle of least privilege.
+
+### 7.9 No New Privileges
+
+The no-new-privileges security setting prevents a process and its
+descendants from gaining additional privileges through execution
+of another program.
+
+Examples include privilege gains associated with SUID executables
+and file capabilities.
+
+Baseline test:
+
+```bash
+docker run --rm devops-go:healthcheck \
+  sh -c 'id && grep "^NoNewPrivs" /proc/self/status'
+```
+
+Observed result:
+
+```text
+NoNewPrivs: 0
+```
+
+Protected test:
+
+```bash
+docker run --rm \
+  --security-opt=no-new-privileges:true \
+  devops-go:healthcheck \
+  sh -c 'id && grep "^NoNewPrivs" /proc/self/status'
+```
+
+Observed result:
+
+```text
+NoNewPrivs: 1
+```
+
+The security setting was successfully enabled.
+
+A value of zero does not mean that the process can automatically
+become root.
+
+It means this additional restriction is not enabled.
+
+### 7.10 Privileged Containers
+
+The Docker privileged mode grants all capabilities, provides broad
+device access and relaxes several container security restrictions.
+
+Privileged containers should be avoided unless there is a specific
+and justified technical requirement.
+
+Privileged mode was discussed but intentionally not enabled during
+this lab.
+
+### 7.11 Final Capability Validation
+
+```bash
+docker run -d \
+  --name devops-go-capabilities-test \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  -p 127.0.0.1:8090:8080 \
+  devops-go:healthcheck
+```
+
+Validation:
+
+```bash
+docker ps --filter name=devops-go-capabilities-test
+
+curl http://localhost:8090
+
+docker exec devops-go-capabilities-test \
+  sh -c 'id && grep -E "^(Cap|NoNewPrivs)" /proc/1/status'
+```
+
+Unlike the earlier /proc/self/status tests, /proc/1/status provides
+information about the main container process.
+
+Observed results:
+
+```text
+uid=10001(appuser) gid=10001(appgroup)
+CapInh: 0000000000000000
+CapPrm: 0000000000000000
+CapEff: 0000000000000000
+CapBnd: 0000000000000000
+CapAmb: 0000000000000000
+NoNewPrivs: 1
+```
+
+The container was healthy and returned the expected HTTP response.
+
+The application required no Linux capabilities.
+
+Cleanup:
+
+```bash
+docker stop devops-go-capabilities-test
+
+docker rm devops-go-capabilities-test
+
+docker ps
+```
+
+---
+
+## 8. Lab 7 - Production-oriented Container Configuration
+
+### 8.1 Image Security vs Runtime Security
+
+Not every security control belongs inside a Dockerfile.
+
+| Security mechanism | Configuration location |
+|---|---|
+| Multi-stage build | Dockerfile |
+| Base image selection | Dockerfile |
+| Package upgrades | Dockerfile |
+| Default non-root user | Dockerfile |
+| HEALTHCHECK | Dockerfile |
+| CPU limit | Runtime |
+| Memory limit | Runtime |
+| Swap restriction | Runtime |
+| Read-only root filesystem | Runtime |
+| tmpfs | Runtime |
+| Capability restrictions | Runtime |
+| No New Privileges | Runtime |
+| Restart policy | Runtime |
+| Vulnerability scanning | External validation or CI/CD |
+
+The Dockerfile defines the image and its default execution settings.
+
+Docker Compose defines how the container is deployed and executed.
+
+### 8.2 Final Production Dockerfile
+
+File: `docker/multistage-lab/Dockerfile.production`
+
+```dockerfile
+# Stage 1 - Build the application
+FROM golang:1.27.4-alpine AS builder
+
+WORKDIR /app
+
+COPY go.mod main.go ./
+
+RUN CGO_ENABLED=0 go build -trimpath -o server .
+
+# Stage 2 - Production runtime
+FROM alpine:3.24.4
+
+RUN apk upgrade --no-cache
+
+RUN addgroup -S -g 10001 appgroup && \
+    adduser -S -D -H -u 10001 -G appgroup appuser
+
+WORKDIR /app
+
+COPY --from=builder /app/server ./server
+
+USER 10001:10001
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget -q --spider http://127.0.0.1:8080/ || exit 1
+
+CMD ["./server"]
+```
+
+### 8.3 Dockerfile Improvements
+
+The production Dockerfile introduced two functional changes compared
+with Dockerfile.healthcheck.
+
+First:
+
+```dockerfile
+RUN CGO_ENABLED=0 go build -trimpath -o server .
+```
+
+The `-trimpath` option removes local filesystem paths from the
+compiled executable.
+
+This reduces exposure of build environment paths and improves
+build reproducibility.
+
+Second:
+
+```dockerfile
+USER 10001:10001
+```
+
+The user and group are explicitly configured using numeric IDs.
+
+The first value is the UID.
+
+The second value is the GID.
+
+Numeric user IDs are useful when validating non-root execution in
+container orchestration environments.
+
+The numeric IDs do not independently grant permissions.
+
+### 8.4 Comparing Dockerfiles
+
+```bash
+cat Dockerfile.production
+
+diff -u Dockerfile.healthcheck Dockerfile.production
+```
+
+The diff command confirmed the two functional changes and the
+updated stage comment.
+
+All previous security controls were preserved.
+
+### 8.5 Building the Production Image
+
+```bash
+docker build --pull --no-cache \
+  -f Dockerfile.production \
+  -t devops-go:production .
+```
+
+Image verification:
+
+```bash
+docker image ls devops-go
+```
+
+Observed image inventory:
+
+| Image | Reported disk usage |
+|---|---:|
+| devops-go:single | 327 MB |
+| devops-go:ignored | 327 MB |
+| devops-go:multi | 15.3 MB |
+| devops-go:secure | 15.3 MB |
+| devops-go:patched | 17.1 MB |
+| devops-go:hardened | 23.7 MB |
+| devops-go:healthcheck | 23.7 MB |
+| devops-go:production | 24.5 MB |
+
+Production image ID:
+
+```text
+2784a6d29380
+```
+
+The production image remained substantially smaller than the original
+single-stage image.
+
+The image disk usage values should not be added together to calculate
+total storage consumption because Docker images may share layers.
+
+### 8.6 Final Vulnerability Scan
+
+```bash
+trivy image --scanners vuln devops-go:production
+```
+
+Scan date: December 2, 2026.
+
+Trivy updated its vulnerability database before scanning.
+
+Observed database download size: 140.66 MiB.
+
+Observed results:
+
+| Target | Findings |
+|---|---:|
+| Alpine Linux 3.24.4 | 0 |
+| app/server Go binary | 0 |
+| Total | 0 |
+
+The scanner also reported that Trivy version 0.77.0 was available.
+
+The installed version remained 0.76.2.
+
+The version notification did not indicate a scan failure.
+
+### 8.7 Docker Compose Version
+
+```bash
+docker compose version
+```
+
+Observed result:
+
+```text
+Docker Compose version 2.40.3+ds1-0ubuntu1~22.04.1
+```
+
+### 8.8 Production Docker Compose Configuration
+
+File: `docker/multistage-lab/compose.production.yaml`
+
+```yaml
+services:
+  app:
+    image: devops-go:production
+    container_name: devops-go-production
+
+    ports:
+      - "127.0.0.1:8091:8080"
+
+    cpus: 0.5
+    mem_limit: 128m
+    memswap_limit: 128m
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    restart: unless-stopped
+```
+
+### 8.9 Compose Configuration Explanation
+
+| Setting | Purpose |
+|---|---|
+| services | Defines application services |
+| app | Service name |
+| image | Selects the application image |
+| container_name | Assigns a container name |
+| ports | Configures host-to-container port mapping |
+| cpus | Limits CPU usage |
+| mem_limit | Limits memory usage |
+| memswap_limit | Limits combined memory and swap |
+| read_only | Makes the root filesystem read-only |
+| tmpfs | Provides temporary writable storage |
+| cap_drop | Removes Linux capabilities |
+| security_opt | Configures additional security restrictions |
+| restart | Configures automatic container recovery |
+
+The application port was published only on the host loopback
+interface.
+
+```text
+127.0.0.1:8091 -> container port 8080
+```
+
+This limits direct access through the published port to the local
+host under the tested Docker configuration.
+
+The application does not require public network exposure for this lab.
+
+### 8.10 Restart Policies
+
+| Policy | Behavior |
+|---|---|
+| no | No automatic restart |
+| on-failure | Restart following a non-zero process exit |
+| always | Restart automatically, including after daemon restart |
+| unless-stopped | Restart automatically unless intentionally stopped |
+
+An unhealthy health status alone does not trigger a restart under
+these standalone Docker restart policies.
+
+### 8.11 Validating Compose Configuration
+
+```bash
+docker compose -f compose.production.yaml config
+```
+
+The command validates and displays the normalized Compose configuration.
+
+It does not start containers.
+
+Observed normalized values:
+
+```text
+Project name: multistage-lab
+Memory limit: 134217728
+Memory and swap limit: 134217728
+Default network: multistage-lab_default
+```
+
+Docker Compose automatically configured a default project network.
+
+### 8.12 Starting the Production Container
+
+```bash
+docker compose -f compose.production.yaml up -d
+
+docker compose -f compose.production.yaml ps
+
+curl http://localhost:8091
+```
+
+Observed result:
+
+```text
+devops-go-production
+devops-go:production
+Up (healthy)
+127.0.0.1:8091->8080/tcp
+```
+
+HTTP response:
+
+```text
+Hello from Docker Multi-stage Build Lab!
+```
+
+### 8.13 Inspecting Runtime Configuration
+
+```bash
+docker inspect devops-go-production \
+  --format '{{json .HostConfig}}' \
+  | python3 -m json.tool
+```
+
+Explanation:
+
+- `docker inspect`: retrieves container metadata.
+- `--format`: selects the requested information.
+- `.HostConfig`: contains host-side container configuration.
+- `json`: serializes the selected information.
+- `|`: passes command output to the next command.
+- `python3 -m json.tool`: formats JSON for readability.
+
+Observed configuration:
+
+| Parameter | Value |
+|---|---|
+| NanoCpus | 500000000 |
+| Memory | 134217728 |
+| MemorySwap | 134217728 |
+| ReadonlyRootfs | true |
+| CapDrop | ALL |
+| CapAdd | null |
+| SecurityOpt | no-new-privileges:true |
+| Tmpfs | /tmp:rw,noexec,nosuid,size=16m |
+| RestartPolicy | unless-stopped |
+| Privileged | false |
+| HostIp | 127.0.0.1 |
+| HostPort | 8091 |
+
+All inspected values matched the intended Compose configuration.
+
+### 8.14 Validating the Main Application Process
+
+```bash
+docker exec devops-go-production \
+  sh -c 'id && grep -E "^(Uid|Gid|Cap|NoNewPrivs)" /proc/1/status'
+```
+
+Observed result:
+
+```text
+uid=10001(appuser) gid=10001(appgroup) groups=10001(appgroup)
+Uid:    10001   10001   10001   10001
+Gid:    10001   10001   10001   10001
+CapInh: 0000000000000000
+CapPrm: 0000000000000000
+CapEff: 0000000000000000
+CapBnd: 0000000000000000
+CapAmb: 0000000000000000
+NoNewPrivs: 1
+```
+
+The four UID and GID values represent the real, effective, saved
+and filesystem identities.
+
+All identities matched the intended non-root configuration.
+
+The main application process had no capabilities and the
+no-new-privileges restriction was active.
+
+### 8.15 Validating Filesystem Restrictions
+
+```bash
+docker exec devops-go-production touch /app/test.txt
+```
+
+Observed result:
+
+```text
+touch: /app/test.txt: Read-only file system
+```
+
+Testing temporary writable storage:
+
+```bash
+docker exec devops-go-production \
+  sh -c 'touch /tmp/test.txt && ls -l /tmp/test.txt'
+```
+
+Observed result:
+
+```text
+-rw-r--r--    1 appuser appgroup    0 /tmp/test.txt
+```
+
+The root filesystem remained read-only while the separately mounted
+tmpfs allowed temporary file creation.
+
+### 8.16 Validating Kernel Resource Limits
+
+```bash
+docker exec devops-go-production \
+  cat /sys/fs/cgroup/cpu.max
+
+docker exec devops-go-production \
+  cat /sys/fs/cgroup/memory.max
+
+docker exec devops-go-production \
+  cat /sys/fs/cgroup/memory.swap.max
+```
+
+Observed results:
+
+```text
+50000 100000
+134217728
+0
+```
+
+The Linux kernel enforced the intended CPU, memory and swap limits.
+
+Configuration flow:
+
+```text
+Docker Compose
+      |
+      v
+Docker Engine
+      |
+      v
+Linux kernel / cgroups
+```
+
+### 8.17 Inspecting Resource Consumption
+
+```bash
+docker stats --no-stream devops-go-production
+```
+
+Observed sample:
+
+| Metric | Value |
+|---|---|
+| CPU usage | 0.00% |
+| Memory usage | 4.324 MiB |
+| Memory limit | 128 MiB |
+| Memory utilization | 3.38% |
+| Network input | 14 kB |
+| Network output | 6.07 kB |
+| Block read | 11.6 MB |
+| Block write | 0 B |
+| PIDs | 5 |
+
+The PIDs metric includes processes and threads.
+
+These values represent a point-in-time observation of a mostly idle
+application, not a production load test.
+
+### 8.18 Testing Automatic Container Recovery
+
+Initial restart count:
+
+```bash
+docker inspect devops-go-production \
+  --format 'RestartCount={{.RestartCount}}'
+```
+
+Observed result:
+
+```text
+RestartCount=0
+```
+
+An unexpected application termination was simulated by sending
+SIGKILL to the container's main process from the Ubuntu host.
+
+The command used during the lab was:
+
+```bash
+sudo kill -9 "$(docker inspect --format '{{.State.Pid}}' devops-go-production)"
+```
+
+This is a destructive process-termination command and must not be
+executed against an unverified process or a production workload
+without authorization.
+
+A safer approach for reproducing this controlled lab is to first
+retrieve and validate the PID:
+
+```bash
+pid=$(docker inspect --format '{{.State.Pid}}' devops-go-production)
+
+if [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ]; then
+    ps -p "$pid" -o pid,user,args
+else
+    echo "Invalid container PID; aborting test."
+fi
+```
+
+The process identity must be verified immediately before sending
+any termination signal. PID reuse remains a possible race condition.
+
+The original lab used the host-side process termination to simulate
+an unexpected application failure rather than an intentional
+`docker stop` operation.
+
+Recovery validation:
+
+```bash
+docker ps --filter name=devops-go-production
+
+docker inspect devops-go-production \
+  --format 'RestartCount={{.RestartCount}}'
+
+curl http://localhost:8091
+```
+
+Observed results:
+
+```text
+Container ID: a3ee35d657f6
+Created: 51 minutes ago
+Status: Up 6 seconds (healthy)
+RestartCount=1
+Hello from Docker Multi-stage Build Lab!
+```
+
+The container ID remained unchanged.
+
+Docker restarted the existing container instead of creating a new one.
+
+The application recovered and returned the expected HTTP response.
+
+### 8.19 Final Validation Summary
+
+| Security or reliability control | Result |
+|---|---|
+| Multi-stage build | Implemented |
+| Updated Go builder | Implemented |
+| Updated Alpine runtime | Implemented |
+| Updated system packages | Implemented |
+| Vulnerability scan | Zero findings at scan time |
+| Non-root application process | Verified |
+| Numeric UID and GID | Verified |
+| Health check | Verified |
+| CPU limit | Verified |
+| Memory limit | Verified |
+| Additional swap disabled | Verified |
+| Read-only root filesystem | Verified |
+| Temporary writable filesystem | Verified |
+| All capabilities removed | Verified |
+| No New Privileges | Verified |
+| Privileged mode disabled | Verified |
+| Local port binding | Verified |
+| Automatic restart | Verified |
+| Application HTTP functionality | Verified |
+
+### 8.20 Cleanup
+
+```bash
+docker compose -f compose.production.yaml down
+
+docker ps -a
+```
+
+The down command removes the Compose-managed container and project
+network.
+
+Application images and source configuration files are retained.
+
+---
+
+## 9. Final Architecture
+
+```text
+Go application source
+        |
+        v
+Go builder image
+        |
+        | Compile application
+        v
+Alpine runtime image
+        |
+        | Updated packages
+        | Non-root user
+        | Health check
+        v
+Production Docker image
+        |
+        v
+Trivy vulnerability scan
+        |
+        v
+Docker Compose deployment
+        |
+        | CPU and memory limits
+        | Read-only root filesystem
+        | Temporary writable storage
+        | Capability restrictions
+        | No New Privileges
+        | Restart policy
+        v
+Hardened running container
+        |
+        v
+Runtime validation
+```
+
+---
+
+## 10. Files Created During Lesson 8
+
+```text
+docker/
+└── multistage-lab/
+    ├── Dockerfile.single
+    ├── Dockerfile.multi
+    ├── Dockerfile.secure
+    ├── Dockerfile.patched
+    ├── Dockerfile.hardened
+    ├── Dockerfile.healthcheck
+    ├── Dockerfile.production
+    ├── compose.production.yaml
+    ├── .dockerignore
+    ├── go.mod
+    └── main.go
+```
+
+The original single-stage and multi-stage Dockerfiles were retained
+from Lesson 7.
+
+The additional Dockerfiles document the progressive implementation
+of security improvements.
+
+---
+
+## 11. Final Image Comparison
+
+| Image | Purpose | Reported disk usage |
+|---|---|---:|
+| devops-go:single | Original single-stage build | 327 MB |
+| devops-go:ignored | Build context optimization | 327 MB |
+| devops-go:multi | Multi-stage optimization | 15.3 MB |
+| devops-go:secure | Non-root execution | 15.3 MB |
+| devops-go:patched | Updated base images | 17.1 MB |
+| devops-go:hardened | Updated runtime packages | 23.7 MB |
+| devops-go:healthcheck | Application health monitoring | 23.7 MB |
+| devops-go:production | Final production-oriented image | 24.5 MB |
+
+The final production image was approximately 92.5% smaller than the
+original single-stage image based on the reported disk usage values.
+
+---
+
+## 12. Production Considerations
+
+The final configuration demonstrates practical security controls
+for this specific application.
+
+It is not a universal production security standard.
+
+Real production deployments may additionally require:
+
+- Image digest pinning and controlled dependency updates.
+- Software Bill of Materials generation.
+- Image signing and provenance verification.
+- Automated vulnerability scanning in CI/CD.
+- Secret management.
+- Network segmentation and access control.
+- TLS termination.
+- Centralized logging and monitoring.
+- Log rotation.
+- Process count limits.
+- Application-specific resource sizing and load testing.
+- Backup and disaster recovery planning.
+- Additional seccomp and mandatory access control policies.
+- Regular image rebuilding and security patch management.
+
+These controls must be selected according to application requirements,
+organizational policies and the deployment environment.
+
+---
+
+## 13. Key Takeaways
+
+Container security requires multiple independent layers of protection.
+
+Running as a non-root user reduces unnecessary privileges.
+
+Vulnerability scanning identifies known security findings but does
+not guarantee complete security.
+
+Multi-stage builds reduce the runtime image footprint and remove
+unnecessary build tools.
+
+Read-only filesystems restrict application modifications.
+
+Temporary writable storage can be provided through tmpfs.
+
+Linux capabilities allow privileged operations to be restricted
+independently of user identity.
+
+No New Privileges prevents additional privilege acquisition through
+program execution.
+
+Resource limits protect host resources and improve workload isolation.
+
+Health checks provide application-level health information.
+
+Restart policies provide automatic recovery following process failure.
+
+Configuration must always be validated at runtime.
+
+The final lab successfully combined these mechanisms into a
+functional, production-oriented Docker deployment.
+
+---
+
+## 14. Lesson Completion
+
+Lesson 8 - Container Security & Best Practices
+
+Practical labs completed:
+
+- [x] Root vs Non-root User
+- [x] Docker Image Security Scanning
+- [x] Docker HEALTHCHECK
+- [x] CPU and Memory Resource Limits
+- [x] Read-only Filesystem
+- [x] Linux Capabilities and Privileges
+- [x] Production-oriented Dockerfile and Docker Compose
+
+Next lesson:
+
+Lesson 9 - Azure Container Registry (ACR)

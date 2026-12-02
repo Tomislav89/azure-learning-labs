@@ -1,0 +1,24 @@
+services:
+  app:
+    image: devops-go:production
+    container_name: devops-go-production
+
+    ports:
+      - "127.0.0.1:8091:8080"
+
+    cpus: 0.5
+    mem_limit: 128m
+    memswap_limit: 128m
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    restart: unless-stopped
