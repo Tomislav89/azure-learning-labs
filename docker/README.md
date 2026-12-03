@@ -5221,3 +5221,4042 @@ Practical labs completed:
 Next lesson:
 
 Lesson 9 - Azure Container Registry (ACR)
+
+---
+
+# Docker Lesson 9 - Azure Container Registry (ACR)
+
+## 1. Lesson Overview
+
+This lesson introduces Azure Container Registry (ACR) as a managed
+container image registry within the Microsoft Azure ecosystem.
+
+The lesson connects previously acquired Docker knowledge with
+cloud-based container image distribution and infrastructure
+management.
+
+The production-oriented Docker image created during Lesson 8
+was reused throughout this lesson.
+
+Instead of building another application, the focus was placed
+on the complete container image lifecycle:
+
+- Registry provisioning
+- Authentication
+- Authorization
+- Image tagging
+- Image publishing
+- Image inspection
+- Image retrieval
+- Runtime validation
+- Digest-based image references
+- Image lifecycle management
+- Cloud resource cleanup
+
+The lesson provides a foundation for automated container image
+publishing through GitHub Actions and future deployments to
+Azure Kubernetes Service (AKS).
+
+### 1.1. Learning Objectives
+
+After completing this lesson, the learner should understand:
+
+- What Azure Container Registry is.
+- Why private container registries are used.
+- How ACR differs from Docker Hub.
+- How Azure authentication and authorization work.
+- How Azure RBAC controls registry access.
+- How Docker images are tagged for remote registries.
+- How images are pushed and pulled.
+- How repositories, tags, manifests and digests are related.
+- How image layers are stored and reused.
+- How to inspect remote image metadata.
+- How to deploy images using immutable digest references.
+- How untagged manifests are created.
+- How untagging differs from manifest deletion.
+- How to safely remove temporary Azure resources.
+- How to preserve local Docker images during cloud cleanup.
+
+### 1.2. Prerequisites
+
+The lesson builds upon the following previous topics:
+
+- Docker fundamentals
+- Dockerfile instructions
+- Docker image versioning
+- Docker networking
+- Docker Compose
+- Container registries
+- Multi-stage builds
+- Container security
+- Azure resource groups
+- Azure CLI
+- Microsoft Entra ID
+- Azure Role-Based Access Control
+
+The following tools were required:
+
+- Docker Engine
+- Docker CLI
+- Docker Buildx
+- Azure CLI
+- Bash
+- Python 3
+- curl
+- Git
+
+The working environment was Ubuntu running under WSL2.
+
+### 1.3. Working Directory
+
+The existing multi-stage build lab was reused.
+
+```bash
+cd ~/workspace/azure-learning-labs/docker/multistage-lab
+```
+
+The application source code and Dockerfiles created in earlier
+lessons were preserved.
+
+No application source code modifications were required.
+
+---
+
+## 2. Azure Container Registry Fundamentals
+
+### 2.1. What Is Azure Container Registry?
+
+Azure Container Registry is a managed Azure service used to
+store and distribute container images and other supported
+OCI artifacts.
+
+ACR provides a centralized location from which authorized
+systems can retrieve application images.
+
+A container registry does not execute application containers.
+
+Its primary responsibility is artifact storage and distribution.
+
+Container execution requires a separate runtime environment,
+such as:
+
+- Docker Engine
+- Azure Virtual Machines
+- Azure Kubernetes Service
+- Azure Container Apps
+- Azure Container Instances
+
+### 2.2. Container Delivery Architecture
+
+A typical container delivery architecture looks like this:
+
+```text
+Application Source Code
+          |
+          v
+GitHub Repository
+          |
+          v
+CI/CD Pipeline
+          |
+          v
+Docker Image Build
+          |
+          v
+Security Scanning
+          |
+          v
+Azure Container Registry
+          |
+          v
+Deployment Environment
+          |
+          v
+Running Application Container
+```
+
+The registry acts as the distribution point between image
+creation and application deployment.
+
+The same image can be retrieved by multiple authorized
+deployment environments.
+
+### 2.3. Why Private Container Registries Are Used
+
+Organizations frequently develop applications that should
+not be publicly accessible.
+
+Private registries provide controlled access to application
+images and associated artifacts.
+
+Typical benefits include:
+
+- Centralized image storage
+- Identity-based authentication
+- Controlled image publishing
+- Controlled image retrieval
+- Integration with CI/CD pipelines
+- Integration with cloud deployment platforms
+- Image version management
+- Artifact lifecycle management
+- Reduced dependency on public image distribution
+
+Private registry access does not automatically guarantee
+that stored images are secure.
+
+Image security scanning, access control, network security,
+patching and deployment policies remain necessary.
+
+### 2.4. Docker Hub vs Azure Container Registry
+
+| Feature | Docker Hub | Azure Container Registry |
+|---|---|---|
+| Primary purpose | Container image distribution | Managed Azure artifact registry |
+| Public repositories | Supported | Anonymous pull can be configured where supported |
+| Private repositories | Supported | Supported |
+| Microsoft Entra integration | Not native Azure RBAC integration | Supported |
+| Azure RBAC | Not native | Supported |
+| Azure managed identities | Not native | Supported |
+| AKS integration | Supported through registry authentication | Native Azure integration |
+| Azure Private Link | Not an Azure-native feature | Premium SKU |
+| Azure resource management | No | Yes |
+
+Docker Hub is widely used for distributing public base images.
+
+ACR is particularly useful when application infrastructure
+and identity management are already located within Azure.
+
+Both services can participate in the same container build
+and deployment workflow.
+
+For example, a pipeline may retrieve an Alpine base image
+from Docker Hub, build an application image and publish
+the resulting artifact to ACR.
+
+### 2.5. Developer and DevOps Responsibilities
+
+Container-related responsibilities vary between organizations.
+
+Application developers may be responsible for:
+
+- Application source code
+- Application dependencies
+- Initial Dockerfile implementation
+- Application build requirements
+- Application testing
+
+DevOps and platform engineers may be responsible for:
+
+- Dockerfile optimization
+- Multi-stage build improvements
+- Image security hardening
+- Vulnerability scanning
+- CI/CD pipeline implementation
+- Registry provisioning
+- Registry access management
+- Image versioning strategies
+- Deployment automation
+- Monitoring and operational troubleshooting
+
+These responsibilities are not mutually exclusive.
+
+In smaller teams, a single engineer may perform several
+of these functions.
+
+---
+
+## 3. Azure Container Registry Service Tiers
+
+Azure Container Registry provides multiple service tiers,
+also referred to as SKUs.
+
+The primary service tiers are:
+
+- Basic
+- Standard
+- Premium
+
+### 3.1. Service Tier Comparison
+
+The following values were used as reference information
+during the lesson.
+
+Azure service limits and feature availability may change.
+
+| Feature | Basic | Standard | Premium |
+|---|---:|---:|---:|
+| Included storage | 10 GiB | 100 GiB | 500 GiB |
+| Maximum storage | 40 TiB | 40 TiB | 100 TiB |
+| Webhooks | 2 | 10 | 500 |
+| Private registry access | Yes | Yes | Yes |
+| Microsoft Entra authentication | Yes | Yes | Yes |
+| Azure RBAC integration | Yes | Yes | Yes |
+| Managed identity authentication | Yes | Yes | Yes |
+| Private endpoints | No | No | Yes |
+| Geo-replication | No | No | Yes |
+| Registry IP network rules | No | No | Yes |
+| Customer-managed encryption keys | No | No | Yes |
+
+Higher service tiers provide additional capabilities,
+capacity and performance characteristics.
+
+### 3.2. Basic SKU
+
+The Basic SKU is suitable for:
+
+- Learning environments
+- Small development environments
+- Proof-of-concept projects
+- Small container image repositories
+- Low-volume image publishing
+
+Basic was selected for this lesson because advanced
+network isolation and geo-replication were not required.
+
+### 3.3. Standard SKU
+
+The Standard SKU provides increased capacity and
+performance compared with Basic.
+
+It may be appropriate for development teams and
+application environments with higher registry usage.
+
+### 3.4. Premium SKU
+
+The Premium SKU provides additional enterprise-oriented
+capabilities.
+
+Examples include:
+
+- Private endpoints
+- Geo-replication
+- Advanced network restrictions
+- Customer-managed encryption keys
+
+A private endpoint allows supported clients to access
+the registry through private network connectivity.
+
+This is different from simply requiring authentication
+against a publicly reachable registry endpoint.
+
+### 3.5. Pricing Considerations
+
+An ACR resource can generate charges even when it is
+not actively receiving or distributing images.
+
+Approximate illustrative pricing discussed during
+the lesson was:
+
+| SKU | Approximate daily cost | Approximate 30-day cost |
+|---|---:|---:|
+| Basic | USD 0.17 | USD 5.10 |
+| Standard | USD 0.67 | USD 20.10 |
+| Premium | USD 1.67 | USD 50.10 |
+
+These values were estimates, not verified prices for
+the specific Azure subscription or deployment region.
+
+Actual pricing depends on factors such as:
+
+- Azure region
+- Subscription agreement
+- Currency
+- Service tier
+- Additional storage
+- Applicable data transfer charges
+- Additional enabled capabilities
+
+Deleting stored images does not eliminate the base
+cost of maintaining an active registry.
+
+The temporary registry was therefore deleted at the
+end of the lesson.
+
+Official references:
+
+- https://learn.microsoft.com/en-us/azure/container-registry/container-registry-skus
+- https://azure.microsoft.com/en-us/pricing/details/container-registry/
+
+---
+
+## 4. Lab 1 - Environment Validation
+
+### 4.1. Existing Docker Images
+
+The existing application images were inspected.
+
+```bash
+docker image ls devops-go
+```
+
+The command lists locally available images associated
+with the devops-go repository.
+
+The following eight images were available:
+
+| Image | Image ID | Reported disk usage |
+|---|---|---:|
+| devops-go:single | d87b92699efa | 327 MB |
+| devops-go:ignored | 2a068f33d297 | 327 MB |
+| devops-go:multi | ac833194a637 | 15.3 MB |
+| devops-go:secure | a2b106d42158 | 15.3 MB |
+| devops-go:patched | b276be2eb7a9 | 17.1 MB |
+| devops-go:hardened | ec540f0540e1 | 23.7 MB |
+| devops-go:healthcheck | 97be6513c414 | 23.7 MB |
+| devops-go:production | 2784a6d29380 | 24.5 MB |
+
+The production image was selected for publishing.
+
+### 4.2. Selected Production Image
+
+The selected image was created during Lesson 8 using
+Dockerfile.production.
+
+```dockerfile
+# Stage 1 - Build the application
+FROM golang:1.27.4-alpine AS builder
+
+WORKDIR /app
+
+COPY go.mod main.go ./
+
+RUN CGO_ENABLED=0 go build -trimpath -o server .
+
+# Stage 2 - Production runtime
+FROM alpine:3.24.4
+
+RUN apk upgrade --no-cache
+
+RUN addgroup -S -g 10001 appgroup && \
+    adduser -S -D -H -u 10001 -G appgroup appuser
+
+WORKDIR /app
+
+COPY --from=builder /app/server ./server
+
+USER 10001:10001
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget -q --spider http://127.0.0.1:8080/ || exit 1
+
+CMD ["./server"]
+```
+
+The Dockerfile above is a reference to the existing
+implementation, not a shell command.
+
+The image incorporates:
+
+- Multi-stage builds
+- A minimal runtime environment
+- Updated operating system packages
+- A non-root application user
+- Numeric UID and GID
+- Application health checking
+- A compiled Go application
+
+The image had previously been scanned with Trivy.
+
+At the time of the Lesson 8 production image scan,
+no vulnerabilities were reported.
+
+That result does not guarantee that the image will
+remain vulnerability-free as security databases and
+software dependencies change.
+
+### 4.3. Azure CLI Validation
+
+```bash
+az version
+```
+
+This command displays the installed Azure CLI version
+and installed extensions.
+
+The observed Azure CLI version was:
+
+```text
+2.88.0
+```
+
+Installed extensions included:
+
+```text
+aks-preview       19.0.0b22
+azure-firewall    2.0.1
+```
+
+### 4.4. Azure Subscription Validation
+
+```bash
+az account show \
+  --query "{Subscription:name, State:state, IsDefault:isDefault}" \
+  -o table
+```
+
+Command explanation:
+
+- az account show retrieves the active Azure account context.
+- --query applies a JMESPath expression.
+- Subscription:name selects the subscription name.
+- State:state selects the subscription state.
+- IsDefault:isDefault identifies the default subscription.
+- -o table produces a human-readable table.
+
+The active subscription was enabled and selected as
+the default subscription.
+
+Validating the subscription is important before creating
+or deleting Azure resources.
+
+An authenticated Azure CLI session does not automatically
+mean that the intended subscription is selected.
+
+---
+
+## 5. Lab 2 - Azure Container Registry Provisioning
+
+### 5.1. Existing Resource Groups
+
+The existing Azure resource groups were inspected.
+
+```bash
+az group list \
+  --query "[].{Name:name, Location:location}" \
+  -o table
+```
+
+The query selects the name and location of each
+resource group.
+
+The following resource groups existed before the lab:
+
+| Resource group | Location |
+|---|---|
+| rg-app-dev | westeurope |
+| NetworkWatcherRG | northeurope |
+| rg-terraform-state | northeurope |
+| rg-github-oidc-lab | northeurope |
+| AzureBackupRG_eastus_1 | eastus |
+
+These resource groups were outside the scope of
+the ACR lesson.
+
+They were intentionally preserved.
+
+### 5.2. Existing Container Registries
+
+```bash
+az acr list \
+  --query "[].{Name:name, ResourceGroup:resourceGroup, Location:location, SKU:sku.name}" \
+  -o table
+```
+
+This command lists ACR resources in the active subscription.
+
+The JMESPath expression selects:
+
+- Registry name
+- Resource group
+- Azure region
+- Registry service tier
+
+No existing registries were returned.
+
+### 5.3. Resource Group Creation
+
+A dedicated resource group was created for the lesson.
+
+```bash
+az group create \
+  --name rg-docker-acr-lab \
+  --location westeurope \
+  --output table
+```
+
+Parameter explanation:
+
+| Parameter | Purpose |
+|---|---|
+| az group create | Creates an Azure resource group |
+| --name | Specifies the resource group name |
+| --location | Specifies the resource group metadata location |
+| --output table | Displays the result as a table |
+
+A dedicated resource group simplifies:
+
+- Resource organization
+- Lab isolation
+- Resource discovery
+- Cost attribution
+- Cleanup
+
+The resource group was created successfully.
+
+### 5.4. Registry Naming Requirements
+
+Azure Container Registry names must be globally unique.
+
+The registry name becomes part of the registry login server.
+
+The selected name was:
+
+```text
+acrdevopslab2026
+```
+
+The resulting login server was:
+
+```text
+acrdevopslab2026.azurecr.io
+```
+
+Registry names must satisfy Azure naming requirements,
+including the supported alphanumeric character set
+and length restrictions.
+
+The selected name used lowercase letters and numbers.
+
+### 5.5. Registry Name Availability
+
+```bash
+az acr check-name \
+  --name acrdevopslab2026 \
+  --output json
+```
+
+The command checks whether the requested registry name
+is available.
+
+The observed result included:
+
+```json
+{
+  "nameAvailable": true,
+  "availableLoginServerName": "acrdevopslab2026.azurecr.io",
+  "message": null,
+  "reason": null
+}
+```
+
+The availability check confirmed that the selected
+name could be used at the time of the test.
+
+Name availability may change before a later deployment.
+
+Anyone reproducing the lab should check the desired
+registry name again.
+
+### 5.6. Initial Registry Creation Attempt
+
+The initial registry creation command was:
+
+```bash
+az acr create \
+  --resource-group rg-docker-acr-lab \
+  --name acrdevopslab2026 \
+  --location westeurope \
+  --sku Basic \
+  --admin-enabled false \
+  --public-network-enabled true \
+  --output table
+```
+
+Parameter explanation:
+
+| Parameter | Purpose |
+|---|---|
+| --resource-group | Selects the target resource group |
+| --name | Specifies the registry name |
+| --location | Specifies the registry deployment region |
+| --sku Basic | Selects the Basic service tier |
+| --admin-enabled false | Disables the registry admin account |
+| --public-network-enabled true | Enables public network connectivity |
+| --output table | Produces a tabular result |
+
+The registry creation attempt failed.
+
+### 5.7. Regional Deployment Troubleshooting
+
+Azure returned an error with the following code:
+
+```text
+RequestDisallowedByAzure
+```
+
+The error indicated that the selected location was
+not currently accepting new customers for the requested
+deployment.
+
+The error referenced:
+
+```text
+https://aka.ms/locationineligible
+```
+
+The registry name had already passed the availability check.
+
+The failure was therefore not caused by the selected
+registry name.
+
+The reported restriction concerned the deployment location.
+
+The registry deployment was retried using North Europe.
+
+```bash
+az acr create \
+  --resource-group rg-docker-acr-lab \
+  --name acrdevopslab2026 \
+  --location northeurope \
+  --sku Basic \
+  --admin-enabled false \
+  --public-network-enabled true \
+  --output table
+```
+
+The second deployment succeeded.
+
+The registry was created on December 3, 2026.
+
+### 5.8. Resource Group Location vs Resource Location
+
+The final deployment used the following locations:
+
+```text
+Resource group location: West Europe
+ACR resource location:   North Europe
+```
+
+An Azure resource group is a logical management container.
+
+Its location primarily determines where resource group
+metadata is stored.
+
+Resources inside a resource group can be deployed
+to different supported Azure regions.
+
+The resource group did not need to be recreated
+in North Europe.
+
+The registry itself was deployed to North Europe.
+
+### 5.9. Registry Configuration Validation
+
+```bash
+az acr show \
+  --name acrdevopslab2026 \
+  --resource-group rg-docker-acr-lab \
+  --query '{
+    Name:name,
+    Location:location,
+    SKU:sku.name,
+    LoginServer:loginServer,
+    ProvisioningState:provisioningState,
+    AdminEnabled:adminUserEnabled,
+    PublicNetworkAccess:publicNetworkAccess,
+    AnonymousPullEnabled:anonymousPullEnabled,
+    RoleAssignmentMode:roleAssignmentMode
+  }' \
+  --output json
+```
+
+The command retrieves the registry configuration
+from Azure.
+
+The JMESPath expression selects only the properties
+required for validation.
+
+The observed configuration was:
+
+```json
+{
+  "AdminEnabled": false,
+  "AnonymousPullEnabled": false,
+  "Location": "northeurope",
+  "LoginServer": "acrdevopslab2026.azurecr.io",
+  "Name": "acrdevopslab2026",
+  "ProvisioningState": "Succeeded",
+  "PublicNetworkAccess": "Enabled",
+  "RoleAssignmentMode": "LegacyRegistryPermissions",
+  "SKU": "Basic"
+}
+```
+
+### 5.10. Configuration Analysis
+
+ProvisioningState Succeeded confirmed that the
+registry deployment completed successfully.
+
+AdminEnabled false confirmed that the registry's
+built-in admin account was disabled.
+
+AnonymousPullEnabled false confirmed that anonymous
+image retrieval was disabled.
+
+PublicNetworkAccess Enabled indicated that the
+registry endpoint could be accessed through supported
+public network connectivity.
+
+Public network access and anonymous access are
+different concepts.
+
+A publicly reachable registry endpoint can still
+require authentication and authorization.
+
+The lab registry was publicly reachable but did
+not allow anonymous image pulls.
+
+### 5.11. Registry Login Server
+
+The login server identifies the registry endpoint.
+
+```text
+acrdevopslab2026.azurecr.io
+```
+
+Docker uses this hostname when authenticating,
+publishing and retrieving images.
+
+The login server is not the same as the Azure
+Resource Manager resource ID.
+
+The resource ID identifies the Azure resource
+within the Azure management hierarchy.
+
+The login server identifies the registry endpoint
+used by container clients.
+
+---
+
+## 6. Authentication and Authorization
+
+### 6.1. Authentication
+
+Authentication establishes the identity of a user,
+application or workload.
+
+It answers the question:
+
+```text
+Who is attempting to access the registry?
+```
+
+Azure Container Registry supports identity-based
+authentication mechanisms.
+
+Examples include:
+
+- Microsoft Entra user identities
+- Service principals
+- Managed identities
+- Supported workload identity federation workflows
+
+### 6.2. Authorization
+
+Authorization determines which operations an
+authenticated identity is permitted to perform.
+
+It answers the question:
+
+```text
+What is this identity allowed to do?
+```
+
+Successful authentication does not automatically
+grant permission to push or pull images.
+
+The authenticated identity must also have
+appropriate registry permissions.
+
+### 6.3. Registry Admin Account
+
+ACR provides an optional built-in admin account.
+
+The admin account uses registry-specific credentials.
+
+It was intentionally disabled in this lesson.
+
+Identity-based access is generally preferable
+because permissions can be assigned to individual
+identities and workloads.
+
+Disabling the admin account does not prevent
+authorized Microsoft Entra identities from
+accessing the registry.
+
+### 6.4. Azure Role-Based Access Control
+
+Azure RBAC controls access through role assignments.
+
+A role assignment consists of:
+
+```text
+Security Principal
+        +
+Role Definition
+        +
+Scope
+```
+
+The security principal identifies the user,
+group, service principal or managed identity.
+
+The role definition specifies allowed operations.
+
+The scope determines where the permissions apply.
+
+Azure role assignments can exist at different scopes:
+
+```text
+Management Group
+       |
+Subscription
+       |
+Resource Group
+       |
+Individual Resource
+```
+
+Permissions assigned at a higher scope may be
+inherited by resources at lower scopes.
+
+### 6.5. Registry Permission Modes
+
+The registry reported:
+
+```text
+LegacyRegistryPermissions
+```
+
+This identifies the classic registry permission mode.
+
+ACR also supports a permission mode that combines
+Azure RBAC with repository-level ABAC conditions.
+
+ABAC stands for Attribute-Based Access Control.
+
+The permission mode affects which role definitions
+and authorization mechanisms are appropriate.
+
+The classic AcrPull and AcrPush roles discussed
+in this lab apply to the classic registry
+permission model.
+
+Repository-scoped access in ABAC-enabled registries
+requires the corresponding repository roles and
+supported conditions.
+
+### 6.6. Common Classic ACR Roles
+
+| Role | Typical permissions |
+|---|---|
+| AcrPull | Pull container images |
+| AcrPush | Push and pull container images |
+| AcrDelete | Delete registry artifacts |
+
+AcrPush does not automatically grant artifact
+deletion permissions.
+
+Separating publishing permissions from deletion
+permissions supports the principle of least privilege.
+
+### 6.7. Example Enterprise Access Model
+
+```text
+CI/CD Identity
+      |
+      | AcrPush
+      v
+Azure Container Registry
+      ^
+      | AcrPull
+      |
+AKS Kubelet Identity
+```
+
+In a classic RBAC registry, a CI/CD publishing
+identity may require AcrPush.
+
+An AKS kubelet identity may require AcrPull
+to retrieve application images.
+
+The deployment identity should not receive
+image publishing permissions unless required.
+
+A production access model must also consider
+the selected registry permission mode.
+
+### 6.8. Retrieving the Registry Resource ID
+
+```bash
+ACR_ID=$(az acr show \
+  --name acrdevopslab2026 \
+  --resource-group rg-docker-acr-lab \
+  --query id \
+  --output tsv)
+```
+
+The command retrieves the Azure resource ID
+and stores it in a Bash variable.
+
+The syntax:
+
+```bash
+VARIABLE=$(command)
+```
+
+is Bash command substitution.
+
+The command inside the parentheses is executed,
+and its standard output is assigned to the variable.
+
+The --query id parameter selects only the
+Azure resource ID.
+
+The --output tsv parameter returns the value
+without JSON quotation marks or table headers.
+
+The variable was inspected using:
+
+```bash
+echo "$ACR_ID"
+```
+
+The resource ID follows this general structure:
+
+```text
+/subscriptions/<subscription-id>/resourceGroups/rg-docker-acr-lab/providers/Microsoft.ContainerRegistry/registries/acrdevopslab2026
+```
+
+The actual subscription identifier is intentionally
+not included in this documentation.
+
+### 6.9. Inspecting Existing Role Assignments
+
+```bash
+az role assignment list \
+  --assignee "$(az ad signed-in-user show --query id -o tsv)" \
+  --scope "$ACR_ID" \
+  --include-inherited \
+  --include-groups \
+  --query "[].{Role:roleDefinitionName, Scope:scope}" \
+  --output table
+```
+
+Command explanation:
+
+- az role assignment list retrieves Azure role assignments.
+- --assignee identifies the security principal.
+- az ad signed-in-user show retrieves the current user.
+- --query id selects the user's object ID.
+- --scope restricts the requested scope to the registry.
+- --include-inherited includes inherited assignments.
+- --include-groups includes applicable group assignments.
+- --query selects role names and assignment scopes.
+- --output table displays the result.
+
+The nested command substitution dynamically
+retrieves the signed-in user's object ID.
+
+The object ID did not need to be manually copied.
+
+### 6.10. Observed Role Assignments
+
+The command returned two Owner role assignments
+at subscription scope.
+
+These assignments applied to the registry
+through inheritance.
+
+The exact reason why two Owner assignments
+were returned was not investigated further.
+
+No new role assignments were created.
+
+The existing permissions were sufficient for
+the subsequent registry operations.
+
+Successful image publishing and deletion later
+confirmed that the current identity had the
+required effective permissions.
+
+### 6.11. Least Privilege Considerations
+
+The Owner role provides broad Azure permissions.
+
+It was already assigned to the user before the lab.
+
+Owner should not be assigned to an automated
+image publishing identity merely to allow Docker push.
+
+Production automation should receive only the
+permissions required for its intended operations.
+
+---
+
+## 7. Lab 3 - Registry Authentication
+
+### 7.1. Azure CLI Login vs Registry Login
+
+The following commands have different purposes:
+
+| Command | Purpose |
+|---|---|
+| az login | Authenticates an identity to Azure CLI |
+| az acr login | Authenticates Docker to a selected ACR |
+| docker login | Authenticates Docker to a registry |
+
+The Azure CLI session was already authenticated.
+
+A separate registry authentication operation
+was performed for Docker.
+
+### 7.2. Authenticate Docker to ACR
+
+```bash
+az acr login --name acrdevopslab2026
+```
+
+Observed result:
+
+```text
+Login Succeeded
+```
+
+The command uses the existing Azure authentication
+context to obtain registry authentication credentials
+and configure Docker authentication.
+
+The registry admin account was not used.
+
+No registry admin password was manually generated
+or copied.
+
+### 7.3. Token-Based Authentication
+
+The authentication flow can be represented as:
+
+```text
+Authenticated Azure CLI Identity
+               |
+               v
+Registry Authentication Token
+               |
+               v
+Docker Authentication Configuration
+               |
+               v
+Authorized Registry Operations
+```
+
+The registry authentication credentials are
+time-limited.
+
+Long-running workflows may need to refresh
+authentication.
+
+Successful login does not guarantee that every
+registry operation is authorized.
+
+Azure RBAC and registry permissions still
+determine which operations are allowed.
+
+### 7.4. Credential Security
+
+Authentication tokens and registry credentials
+must not be committed to Git repositories.
+
+Production CI/CD workflows should preferably
+use supported short-lived identity mechanisms
+instead of long-lived manually managed credentials.
+
+The registry authentication configuration was
+removed from Docker during final cleanup.
+
+---
+
+## 8. Lab 4 - Docker Image Tagging
+
+### 8.1. Docker Image Reference Structure
+
+A remote Docker image reference can contain:
+
+```text
+registry/repository:tag
+```
+
+For this lab:
+
+```text
+Registry:   acrdevopslab2026.azurecr.io
+Repository: devops-go
+Tag:        1.0.0
+```
+
+Complete image reference:
+
+```text
+acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+The registry hostname tells Docker which
+registry should receive or provide the image.
+
+### 8.2. Local Image Reference
+
+The existing production image was:
+
+```text
+devops-go:production
+```
+
+This local reference did not include the
+ACR hostname.
+
+A new reference was required before publishing
+the image to ACR.
+
+### 8.3. Tagging the Production Image
+
+```bash
+docker tag \
+  devops-go:production \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+The docker tag command creates an additional
+reference to an existing image.
+
+The first argument identifies the source image.
+
+The second argument identifies the new
+image reference.
+
+This operation does not rebuild the application.
+
+It does not create another independent copy
+of every filesystem layer.
+
+### 8.4. Image Tagging Architecture
+
+```text
+devops-go:production
+          |
+          v
+    Existing Image
+          ^
+          |
+acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+Both references point to the same local image.
+
+### 8.5. Tag Validation
+
+```bash
+docker image ls devops-go
+```
+
+This command lists the original local image references.
+
+```bash
+docker image ls acrdevopslab2026.azurecr.io/devops-go
+```
+
+This command lists the newly created ACR image reference.
+
+Both references reported:
+
+```text
+Image ID:   2784a6d29380
+Disk usage: 24.5 MB
+```
+
+### 8.6. Detailed Image Inspection
+
+```bash
+docker image inspect devops-go:production \
+  --format 'Image ID: {{.Id}}
+Repository Tags: {{json .RepoTags}}'
+```
+
+The --format parameter uses a Go template
+to select specific image metadata.
+
+The .Id field contains the full image ID.
+
+The .RepoTags field contains associated
+repository tags.
+
+The json template function formats the
+selected value as JSON.
+
+Observed full image ID:
+
+```text
+sha256:2784a6d293805211439605e2d663d5746ee81875eeb0123fa3fdd006fbd7172c
+```
+
+Observed repository tags:
+
+```json
+[
+  "acrdevopslab2026.azurecr.io/devops-go:1.0.0",
+  "devops-go:production"
+]
+```
+
+This confirmed that both tags referred
+to the same image.
+
+### 8.7. Image Versioning
+
+The tag 1.0.0 was selected as a simple
+semantic versioning example.
+
+Semantic versioning commonly uses:
+
+```text
+MAJOR.MINOR.PATCH
+```
+
+For example:
+
+```text
+1.0.0
+1.1.0
+1.1.1
+2.0.0
+```
+
+Docker does not enforce semantic versioning.
+
+Tags are labels whose meaning is determined
+by the publishing workflow and organizational
+versioning conventions.
+
+---
+
+## 9. Lab 5 - Publishing an Image to ACR
+
+### 9.1. Docker Push
+
+The production image was published using:
+
+```bash
+docker push acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+Docker identified the target registry
+from the image reference.
+
+The authenticated registry session was used
+to authorize the publishing operation.
+
+### 9.2. Observed Push Output
+
+```text
+The push refers to repository [acrdevopslab2026.azurecr.io/devops-go]
+ae0ebb7db10a: Pushed
+34f36e4a0ddb: Pushed
+23a4a8188124: Pushed
+bab10c3db59a: Pushed
+75f1d9657d88: Pushed
+1.0.0: digest: sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52 size: 1363
+```
+
+The push completed successfully.
+
+Five transfer entries were reported.
+
+Subsequent manifest inspection confirmed
+that the image contained five filesystem layers.
+
+### 9.3. Push Operation Concept
+
+A simplified image publishing workflow is:
+
+```text
+Docker Client
+      |
+      v
+Registry Authentication
+      |
+      v
+Authorization Check
+      |
+      v
+Check Required Content
+      |
+      v
+Upload Missing Blobs
+      |
+      v
+Publish Manifest
+      |
+      v
+Associate Repository Tag
+```
+
+Registries use content-addressed storage.
+
+Existing content can be reused instead of
+being uploaded again when the registry
+already has the required blobs.
+
+The exact transfer behavior depends on the
+registry, client and available content.
+
+### 9.4. Manifest Digest
+
+The published manifest digest was:
+
+```text
+sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+The digest identifies the published manifest
+according to its content.
+
+SHA-256 produces a 256-bit hash, represented
+here as a hexadecimal string.
+
+A change to the manifest content produces
+a different digest.
+
+### 9.5. Manifest Size
+
+The push output reported:
+
+```text
+size: 1363
+```
+
+This represents the manifest size in bytes.
+
+It does not represent the complete container
+image size.
+
+The complete image also includes:
+
+- Image configuration
+- Filesystem layers
+
+The difference was examined in a later lab.
+
+---
+
+## 10. Lab 6 - Repositories, Tags, Digests and Manifests
+
+### 10.1. Registry Repository Discovery
+
+```bash
+az acr repository list \
+  --name acrdevopslab2026 \
+  --output table
+```
+
+Observed result:
+
+```text
+Result
+---------
+devops-go
+```
+
+This confirmed that the published image
+repository existed in ACR.
+
+A repository is a logical collection of
+related image artifacts.
+
+A registry can contain multiple repositories.
+
+### 10.2. Repository Tag Discovery
+
+```bash
+az acr repository show-tags \
+  --name acrdevopslab2026 \
+  --repository devops-go \
+  --output table
+```
+
+Observed result:
+
+```text
+Result
+--------
+1.0.0
+```
+
+The tag was successfully associated with
+the remote manifest.
+
+### 10.3. Registry, Repository and Tag Relationships
+
+```text
+Azure Container Registry
+        |
+        +-- Repository: devops-go
+                 |
+                 +-- Tag: 1.0.0
+                          |
+                          +-- Manifest
+                                   |
+                                   +-- Configuration
+                                   |
+                                   +-- Filesystem layers
+```
+
+A registry can contain many repositories.
+
+A repository can contain many manifests.
+
+A manifest can be referenced by multiple tags.
+
+A manifest may also exist without any tags.
+
+### 10.4. Tag vs Digest
+
+A tag is a human-readable reference.
+
+Examples:
+
+```text
+1.0.0
+stable
+latest
+production
+```
+
+A digest identifies specific content.
+
+Example:
+
+```text
+sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+Tags are normally mutable unless protected
+by registry controls or publishing policies.
+
+A tag can be reassigned to another manifest.
+
+A digest cannot identify different manifest
+content without changing.
+
+However, digest immutability does not mean
+that the referenced content cannot be deleted.
+
+### 10.5. Image ID vs Manifest Digest
+
+The local Docker image ID was:
+
+```text
+sha256:2784a6d293805211439605e2d663d5746ee81875eeb0123fa3fdd006fbd7172c
+```
+
+The remote manifest digest was:
+
+```text
+sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+These identifiers are different because
+they identify different objects.
+
+For the image examined in this lab:
+
+- The image ID matched the image configuration digest.
+- The registry digest identified the image manifest.
+
+The manifest references the configuration
+and filesystem layers.
+
+### 10.6. Retrieving Registry Manifest Metadata
+
+```bash
+az acr manifest show-metadata \
+  --registry acrdevopslab2026 \
+  --name devops-go:1.0.0 \
+  --output json
+```
+
+Parameter explanation:
+
+| Parameter | Purpose |
+|---|---|
+| az acr manifest show-metadata | Retrieves manifest metadata |
+| --registry | Selects the ACR instance |
+| --name | Selects the repository and image reference |
+| --output json | Returns structured JSON |
+
+The command returned a preview warning:
+
+```text
+Command group 'acr manifest' is in preview and under development.
+```
+
+The warning did not indicate that the
+operation failed.
+
+The command completed successfully.
+
+Preview command groups may change in
+future Azure CLI versions.
+
+### 10.7. Observed Manifest Metadata
+
+The returned metadata included:
+
+```json
+{
+  "changeableAttributes": {
+    "deleteEnabled": true,
+    "listEnabled": true,
+    "readEnabled": true,
+    "writeEnabled": true
+  },
+  "createdTime": "2026-12-03T09:50:36.8110609Z",
+  "digest": "sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52",
+  "lastUpdateTime": "2026-12-03T09:50:36.8110609Z",
+  "name": "1.0.0",
+  "signed": false
+}
+```
+
+The digest matched the digest returned
+by docker push.
+
+The returned signed property was false.
+
+This means that the inspected metadata
+did not mark the artifact as signed.
+
+It should not be interpreted as a complete
+verification of every possible external
+signature or attestation mechanism.
+
+### 10.8. Changeable Attributes
+
+The returned attributes describe artifact
+operation settings.
+
+| Attribute | Meaning |
+|---|---|
+| deleteEnabled | Deletion is enabled |
+| listEnabled | Listing is enabled |
+| readEnabled | Reading is enabled |
+| writeEnabled | Writing is enabled |
+
+These settings do not replace Azure RBAC.
+
+An identity must still have the appropriate
+authorization to perform an operation.
+
+### 10.9. Remote Manifest Inspection with Docker Buildx
+
+```bash
+docker buildx imagetools inspect \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+The imagetools inspect command retrieves
+image information from a registry.
+
+Unlike docker image inspect, it does not
+simply inspect a locally stored image.
+
+Observed result:
+
+```text
+Name:      acrdevopslab2026.azurecr.io/devops-go:1.0.0
+MediaType: application/vnd.docker.distribution.manifest.v2+json
+Digest:    sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+The digest matched both the push result
+and Azure CLI metadata.
+
+### 10.10. Manifest Media Type
+
+The observed media type was:
+
+```text
+application/vnd.docker.distribution.manifest.v2+json
+```
+
+This identifies a Docker Distribution
+Schema 2 image manifest.
+
+The inspected artifact was not an OCI
+image index or a Docker manifest list.
+
+It was a single image manifest.
+
+Later Azure metadata identified the
+platform as linux/amd64.
+
+### 10.11. Image Manifest vs Image Index
+
+A single-platform image manifest
+references an image configuration
+and filesystem layers.
+
+```text
+Image Manifest
+      |
+      +-- Configuration
+      |
+      +-- Layer 1
+      +-- Layer 2
+      +-- Layer 3
+```
+
+A multi-platform image index or manifest
+list can reference several platform-specific
+image manifests.
+
+```text
+Image Index
+      |
+      +-- linux/amd64 Manifest
+      |
+      +-- linux/arm64 Manifest
+```
+
+A compatible client can select the
+appropriate platform-specific manifest.
+
+Multi-platform publishing was discussed
+conceptually but was not performed
+during this lesson.
+
+### 10.12. Raw Manifest Inspection
+
+```bash
+docker buildx imagetools inspect --raw \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0 \
+  | python3 -m json.tool
+```
+
+Command explanation:
+
+- docker buildx imagetools inspect retrieves remote metadata.
+- --raw requests the raw manifest representation.
+- The pipe passes standard output to another command.
+- python3 starts the Python interpreter.
+- -m json.tool executes Python's JSON formatting module.
+
+The Python module parses and formats
+the JSON document for readability.
+
+It does not modify the remote registry.
+
+It does not rebuild the image.
+
+It does not perform vulnerability scanning.
+
+### 10.13. Observed Raw Manifest
+
+The manifest contained the following structure:
+
+```json
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+  "config": {
+    "mediaType": "application/vnd.docker.container.image.v1+json",
+    "size": 2432,
+    "digest": "sha256:2784a6d293805211439605e2d663d5746ee81875eeb0123fa3fdd006fbd7172c"
+  },
+  "layers": [
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 3853673,
+      "digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17"
+    },
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 3261432,
+      "digest": "sha256:9dfed39a34d8404613906a25c936922e443a6d6bbc544d38795115f4c23b6b3e"
+    },
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 925,
+      "digest": "sha256:196a8dbc72928e5a2831b0b2c0271f8cff570725fb299e48625b1b603e4f982d"
+    },
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 93,
+      "digest": "sha256:039fc5373ef8c246a927de9662dd26c1adc7b862a755d89a2341f4ab7a526b0c"
+    },
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 4907907,
+      "digest": "sha256:10bedc3e67946046fdd3c4fb6df8a2f40f7d2f65dd0cb631e92428f9a962509b"
+    }
+  ]
+}
+```
+
+### 10.14. Image Configuration Analysis
+
+The configuration descriptor reported:
+
+```text
+Size: 2432 bytes
+```
+
+The configuration digest exactly matched
+the local Docker image ID.
+
+The image configuration describes
+image properties and runtime defaults.
+
+Examples include:
+
+- Operating system
+- CPU architecture
+- Default user
+- Environment variables
+- Working directory
+- Entrypoint
+- Default command
+- Health check configuration
+- Root filesystem layer information
+
+The configuration is a separate object
+referenced by the manifest.
+
+### 10.15. Filesystem Layer Analysis
+
+The manifest contained five compressed
+filesystem layers.
+
+| Layer | Compressed size | Inferred origin |
+|---|---:|---|
+| 1 | 3,853,673 B | Alpine base filesystem |
+| 2 | 3,261,432 B | Operating system package upgrades |
+| 3 | 925 B | Application user and group creation |
+| 4 | 93 B | Working directory creation |
+| 5 | 4,907,907 B | Compiled application binary |
+
+The layer origins were inferred from
+the Dockerfile instructions and the
+observed layer sizes.
+
+The individual layer contents were not
+independently extracted to verify this mapping.
+
+### 10.16. Metadata Instructions vs Filesystem Changes
+
+Some Dockerfile instructions primarily
+modify image configuration.
+
+Examples include:
+
+```dockerfile
+USER 10001:10001
+EXPOSE 8080
+CMD ["./server"]
+```
+
+The HEALTHCHECK instruction also
+defines runtime metadata.
+
+These instructions do not necessarily
+create additional filesystem content layers.
+
+Instructions such as RUN and COPY
+can create filesystem changes.
+
+WORKDIR can also create a directory
+when the target directory does not exist.
+
+### 10.17. Multi-Stage Build Verification
+
+The runtime manifest contained the
+final Alpine runtime filesystem
+and application-related changes.
+
+The Go compiler and build-stage
+filesystem were not part of the
+final runtime image.
+
+This is consistent with the multi-stage
+Dockerfile implementation.
+
+The builder stage was used to compile
+the application.
+
+Only the required compiled application
+binary was copied into the runtime stage.
+
+### 10.18. Compressed Layer Size Calculation
+
+The combined size of the five
+compressed filesystem layers was:
+
+```text
+3,853,673
+3,261,432
+      925
+       93
+4,907,907
+---------
+12,024,030 bytes
+```
+
+This corresponds to approximately:
+
+```text
+12.02 MB
+11.47 MiB
+```
+
+The local Docker image reported:
+
+```text
+24.5 MB disk usage
+```
+
+The compressed layer total was approximately
+51 percent smaller than the reported
+local disk usage.
+
+These values use different storage
+representations and accounting methods.
+
+The comparison should not be interpreted
+as an exact measurement of Azure
+billable storage or network transfer.
+
+### 10.19. Manifest and Configuration Overhead
+
+| Component | Size |
+|---|---:|
+| Compressed filesystem layers | 12,024,030 B |
+| Image configuration | 2,432 B |
+| Manifest | 1,363 B |
+| Combined descriptor and blob sizes | 12,027,825 B |
+
+The calculation includes the observed
+manifest, configuration and compressed
+layer sizes.
+
+It does not include registry implementation
+overhead or other possible associated artifacts.
+
+---
+
+## 11. Lab 7 - Image Retrieval and Runtime Validation
+
+### 11.1. Objective
+
+Publishing an image does not prove that
+it can be successfully retrieved and
+executed.
+
+The next lab validated:
+
+- Registry image retrieval
+- Manifest digest consistency
+- Local image identity
+- Application startup
+- HTTP connectivity
+- Container health
+- Non-root execution
+
+### 11.2. Removing the Local ACR Reference
+
+The local ACR tag was removed before
+performing the pull test.
+
+```bash
+docker image rm \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+The original devops-go:production
+reference was intentionally preserved.
+
+The subsequent image listing confirmed
+that the ACR tag was absent while
+all eight original image references
+remained available.
+
+The immediate removal output was not
+retained in the lab transcript.
+
+### 11.3. Validate Local Image References
+
+```bash
+docker image ls devops-go
+
+docker image ls acrdevopslab2026.azurecr.io/devops-go
+```
+
+The original eight image references
+were still available.
+
+The ACR-specific image listing was empty.
+
+This confirmed that removing the ACR
+reference did not remove the original
+production image.
+
+### 11.4. Pull the Image from ACR
+
+```bash
+docker pull \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+The pull completed successfully.
+
+The returned digest was:
+
+```text
+sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+The status reported:
+
+```text
+Status: Downloaded newer image for acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+The status message does not necessarily
+mean that a new application version
+was downloaded.
+
+The original production image remained
+in the local Docker storage.
+
+Existing local content could therefore
+be reused.
+
+This test validated registry access
+and retrieval of the image reference.
+
+It was not a completely cold pull
+from a clean Docker host.
+
+### 11.5. Inspect the Retrieved Image
+
+```bash
+docker image inspect \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0 \
+  --format 'Image ID: {{.Id}}
+Repository Tags: {{json .RepoTags}}
+Repository Digests: {{json .RepoDigests}}'
+```
+
+The command inspected:
+
+- Local image ID
+- Associated repository tags
+- Known repository digest references
+
+The observed image ID was:
+
+```text
+sha256:2784a6d293805211439605e2d663d5746ee81875eeb0123fa3fdd006fbd7172c
+```
+
+The original production tag and the
+ACR tag referred to the same image.
+
+The repository digest reference was:
+
+```text
+acrdevopslab2026.azurecr.io/devops-go@sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+### 11.6. Digest Consistency Validation
+
+The same manifest digest was observed
+through five different operations:
+
+| Operation | Digest match |
+|---|---|
+| docker push | Yes |
+| az acr manifest show-metadata | Yes |
+| docker buildx imagetools inspect | Yes |
+| docker pull | Yes |
+| docker image inspect RepoDigests | Yes |
+
+This confirmed that the inspected
+and retrieved image reference
+corresponded to the published manifest.
+
+### 11.7. Run the Retrieved Image
+
+The production-oriented runtime
+configuration from Lesson 8 was reused.
+
+```bash
+docker run -d \
+  --name devops-go-acr-test \
+  --cpus=0.5 \
+  --memory=128m \
+  --memory-swap=128m \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  -p 127.0.0.1:8092:8080 \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+### 11.8. Runtime Parameter Explanation
+
+| Parameter | Purpose |
+|---|---|
+| -d | Runs the container in detached mode |
+| --name | Assigns a recognizable container name |
+| --cpus=0.5 | Limits CPU usage to half of one CPU |
+| --memory=128m | Limits container memory |
+| --memory-swap=128m | Configures total memory plus swap equal to the memory limit |
+| --read-only | Makes the root filesystem read-only |
+| --tmpfs | Provides temporary writable memory-backed storage |
+| --cap-drop=ALL | Removes default Linux capabilities |
+| --security-opt | Applies additional runtime security options |
+| -p | Publishes the application port |
+| Image reference | Selects the image retrieved from ACR |
+
+The memory and memory-swap settings
+were configured to prevent additional
+container swap usage where supported.
+
+### 11.9. Temporary Filesystem Options
+
+The tmpfs configuration was:
+
+```text
+/tmp:rw,noexec,nosuid,size=16m
+```
+
+| Option | Meaning |
+|---|---|
+| /tmp | Mount location inside the container |
+| rw | Allows reading and writing |
+| noexec | Prevents direct execution from the mount |
+| nosuid | Disables set-user-ID and set-group-ID effects |
+| size=16m | Limits the temporary filesystem size |
+
+The noexec option does not prevent
+an interpreter from reading a script
+stored on the filesystem.
+
+### 11.10. Port Publishing
+
+The port configuration was:
+
+```text
+127.0.0.1:8092:8080
+```
+
+This maps:
+
+```text
+Local host address: 127.0.0.1
+Local host port:    8092
+Container port:     8080
+```
+
+Binding to 127.0.0.1 limits the published
+port to the host loopback interface
+under normal Docker networking behavior.
+
+The application was not intentionally
+published to every host network interface.
+
+### 11.11. Container Status Validation
+
+```bash
+docker ps --filter name=devops-go-acr-test
+```
+
+The command filters the running
+container listing by container name.
+
+The observed container ID was:
+
+```text
+f9e81ef6a3b7fdab409ca1e46a0f34561b7e9862569d505611dcedc11cbd1045
+```
+
+The container was running and healthy.
+
+### 11.12. HTTP Application Validation
+
+```bash
+curl http://127.0.0.1:8092
+```
+
+Observed response:
+
+```text
+Hello from Docker Multi-stage Build Lab!
+```
+
+This confirmed that the retrieved
+application image could start and
+serve HTTP requests.
+
+### 11.13. Application Log Validation
+
+```bash
+docker logs devops-go-acr-test
+```
+
+Observed log:
+
+```text
+2026/12/03 11:04:56 Server listening on port 8080
+```
+
+The application successfully started
+its HTTP server.
+
+### 11.14. Non-root User Validation
+
+```bash
+docker exec devops-go-acr-test id
+```
+
+The docker exec command runs an
+additional process inside an
+existing container.
+
+The id command displays the
+effective user and group identity.
+
+The observed result confirmed:
+
+```text
+UID: 10001
+GID: 10001
+User: appuser
+Group: appgroup
+```
+
+The application image retained its
+non-root execution configuration.
+
+### 11.15. Runtime Validation Summary
+
+| Validation | Result |
+|---|---|
+| Registry authentication | Successful |
+| Image pull | Successful |
+| Manifest digest consistency | Confirmed |
+| Container startup | Successful |
+| Container health | Healthy |
+| HTTP application response | Successful |
+| Application logs | Valid |
+| Non-root user | Confirmed |
+
+The runtime security flags were
+applied through docker run.
+
+Their individual effective cgroup,
+filesystem and capability settings
+were not independently revalidated
+during this ACR lesson.
+
+Those mechanisms had been examined
+in detail during Lesson 8.
+
+The application was executed locally
+under Docker in WSL2.
+
+ACR stored and distributed the image.
+
+ACR did not execute the container.
+
+---
+
+## 12. Lab 8 - Digest Pinning
+
+### 12.1. Why Tags Can Be Insufficient
+
+A deployment using the following
+image reference depends on the
+current meaning of a mutable tag:
+
+```text
+acrdevopslab2026.azurecr.io/devops-go:1.0.0
+```
+
+A later publishing operation could
+potentially reassign that tag.
+
+Unless protected by registry policy,
+the same tag may refer to different
+content over time.
+
+### 12.2. Digest-Based Image References
+
+A digest-based reference selects
+specific manifest content.
+
+The syntax is:
+
+```text
+registry/repository@sha256:<digest>
+```
+
+The separator differs from the
+tag-based reference.
+
+```text
+Tag reference:    repository:tag
+Digest reference: repository@sha256:digest
+```
+
+Digest pinning improves deployment
+consistency and artifact traceability.
+
+It does not guarantee that the
+artifact will remain available
+indefinitely.
+
+The registry must retain the
+referenced manifest and required blobs.
+
+### 12.3. Stop and Remove the Test Container
+
+The following cleanup commands
+were requested before the next test:
+
+```bash
+docker stop devops-go-acr-test
+
+docker rm devops-go-acr-test
+```
+
+The immediate command output was
+not retained.
+
+The final cleanup later confirmed
+that the container no longer existed.
+
+### 12.4. Retrieve the Manifest Digest Dynamically
+
+```bash
+ACR_DIGEST=$(az acr manifest show-metadata \
+  --registry acrdevopslab2026 \
+  --name devops-go:1.0.0 \
+  --query digest \
+  --output tsv)
+```
+
+The Azure CLI command retrieves
+manifest metadata.
+
+The JMESPath query selects only
+the digest property.
+
+The TSV output format returns
+the digest as a plain value.
+
+Bash command substitution assigns
+that value to ACR_DIGEST.
+
+### 12.5. Validate the Digest Variable
+
+```bash
+echo "$ACR_DIGEST"
+```
+
+Observed value:
+
+```text
+sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+The Azure CLI preview warning
+was displayed separately from
+the retrieved digest value.
+
+The warning did not prevent
+successful variable assignment.
+
+### 12.6. Construct the Full Image Reference
+
+```bash
+ACR_IMAGE="acrdevopslab2026.azurecr.io/devops-go@${ACR_DIGEST}"
+```
+
+The variable contains:
+
+- Registry login server
+- Repository name
+- Digest separator
+- Manifest digest
+
+The syntax ${ACR_DIGEST} explicitly
+identifies the Bash variable name
+inside the larger string.
+
+Double quotation marks allow
+variable expansion while preserving
+the resulting value as a single string.
+
+### 12.7. Validate the Constructed Reference
+
+```bash
+echo "$ACR_IMAGE"
+```
+
+Expected and subsequently confirmed value:
+
+```text
+acrdevopslab2026.azurecr.io/devops-go@sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+### 12.8. Observed Bash Variable Troubleshooting
+
+During the practical lab, the
+ACR_IMAGE assignment was initially
+skipped.
+
+The following command was executed:
+
+```bash
+docker pull "$ACR_IMAGE"
+```
+
+Docker returned:
+
+```text
+invalid reference format
+```
+
+The same error occurred during
+a repeated attempt.
+
+The variables were inspected:
+
+```bash
+echo "ACR_DIGEST: $ACR_DIGEST"
+
+echo "ACR_IMAGE: $ACR_IMAGE"
+```
+
+The output showed that:
+
+```text
+ACR_DIGEST: sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+ACR_IMAGE:
+```
+
+The digest variable was populated.
+
+The complete image reference variable
+was empty.
+
+Docker therefore received an empty
+image reference.
+
+The failure was caused by the missing
+local variable assignment, not by:
+
+- Azure authentication
+- Azure RBAC
+- Registry availability
+- Missing remote manifest
+- Invalid manifest digest
+
+### 12.9. Resolve the Variable Assignment
+
+```bash
+ACR_IMAGE="acrdevopslab2026.azurecr.io/devops-go@${ACR_DIGEST}"
+
+echo "$ACR_IMAGE"
+
+docker pull "$ACR_IMAGE"
+```
+
+The corrected command completed successfully.
+
+The observed status included:
+
+```text
+Status: Image is up to date for acrdevopslab2026.azurecr.io/devops-go@sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+The local Docker content was already
+available.
+
+The successful operation confirmed
+that the digest-based reference
+was valid.
+
+### 12.10. Bash Variable Scope
+
+The variables ACR_DIGEST and ACR_IMAGE
+were defined in the current Bash session.
+
+They are not automatically persisted
+across unrelated terminal sessions.
+
+They must be recreated when required
+in a new shell.
+
+Exporting a variable makes it
+available to child processes.
+
+Exporting alone does not permanently
+save a variable across terminal sessions.
+
+The Docker command did not require
+the variable to be exported because
+Bash expanded the variable before
+executing Docker.
+
+### 12.11. Production Deployment Considerations
+
+Digest pinning is useful for:
+
+- Reproducible deployments
+- Artifact traceability
+- Controlled rollbacks
+- Deployment auditing
+- Preventing unexpected tag reassignment
+- Associating a deployment with a scanned artifact
+
+Digest pinning must be combined with
+appropriate artifact retention policies.
+
+Deleting a pinned manifest can prevent
+future deployment or rollback operations.
+
+A running container may continue to
+operate using its locally available image.
+
+A replacement container on another
+host may fail to retrieve the deleted image.
+
+---
+
+## 13. Lab 9 - Image Lifecycle Management
+
+### 13.1. Multiple Tags Referencing One Manifest
+
+A single manifest can be associated
+with multiple tags.
+
+The lab added a second tag to
+the existing production image.
+
+```bash
+docker tag \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0 \
+  acrdevopslab2026.azurecr.io/devops-go:stable
+```
+
+The new tag referenced the same
+local image.
+
+No application rebuild was performed.
+
+### 13.2. Publish the Additional Tag
+
+```bash
+docker push \
+  acrdevopslab2026.azurecr.io/devops-go:stable
+```
+
+The observed final push line was:
+
+```text
+stable: digest: sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52 size: 1363
+```
+
+The digest matched the existing
+1.0.0 manifest.
+
+The complete layer transfer output
+was not retained.
+
+Layer reuse is expected for existing
+content, but individual layer reuse
+messages were not directly verified
+during this second push.
+
+### 13.3. List Remote Tags
+
+```bash
+az acr repository show-tags \
+  --name acrdevopslab2026 \
+  --repository devops-go \
+  --output table
+```
+
+Observed result:
+
+```text
+Result
+--------
+1.0.0
+stable
+```
+
+The repository contained two tags.
+
+### 13.4. Detailed Tag Metadata
+
+```bash
+az acr repository show-tags \
+  --name acrdevopslab2026 \
+  --repository devops-go \
+  --detail \
+  --query "[].{Tag:name, Digest:digest, Created:createdTime}" \
+  --output table
+```
+
+The --detail parameter requests
+additional tag metadata.
+
+The JMESPath expression selects:
+
+- Tag name
+- Manifest digest
+- Tag creation time
+
+Observed result:
+
+| Tag | Digest prefix | Created UTC |
+|---|---|---|
+| 1.0.0 | 7156b61fbacf | 2026-12-03T09:50:36.8110609Z |
+| stable | 7156b61fbacf | 2026-12-03T11:47:40.8414449Z |
+
+Both full digests were identical.
+
+The tags had different creation times
+because the stable tag was added later.
+
+### 13.5. Multiple Tag Architecture
+
+```text
+Tag: 1.0.0 --------+
+                  |
+                  v
+            Same Manifest
+                  ^
+                  |
+Tag: stable -------+
+                  |
+                  v
+        Configuration and Layers
+```
+
+Multiple tags do not necessarily
+represent multiple independent images.
+
+The tags can refer to the same
+manifest and shared image content.
+
+### 13.6. Tagging Strategies
+
+Common image tagging conventions include:
+
+| Tag example | Intended meaning |
+|---|---|
+| 1.0.0 | Application release version |
+| stable | Approved stable release |
+| latest | Current image according to publishing policy |
+| dev | Development image |
+| staging | Staging environment image |
+| production | Production-oriented image |
+| git commit SHA | Source revision identifier |
+
+These meanings are conventions.
+
+Docker does not automatically
+determine whether an image is
+stable, secure or production-ready
+based on its tag.
+
+The publishing process must enforce
+the intended meaning.
+
+### 13.7. Untagging vs Manifest Deletion
+
+Untagging removes a tag reference.
+
+Manifest deletion removes the
+selected manifest and its associated tags.
+
+These operations have different
+consequences.
+
+```text
+Untag:
+Tag removed
+Manifest retained
+Other tags retained
+Required blobs retained
+```
+
+```text
+Delete manifest:
+Manifest removed
+Associated tags removed
+Unreferenced blobs may become eligible for cleanup
+```
+
+Shared blobs required by other
+manifests must remain available.
+
+Physical storage reclamation may
+not be immediate.
+
+### 13.8. Remove the Stable Tag
+
+```bash
+az acr repository untag \
+  --name acrdevopslab2026 \
+  --image devops-go:stable
+```
+
+Parameter explanation:
+
+- az acr repository untag removes a registry tag.
+- --name selects the registry.
+- --image selects the repository and tag.
+
+The operation targeted only the
+remote stable tag.
+
+### 13.9. Validate Remaining Tags
+
+```bash
+az acr repository show-tags \
+  --name acrdevopslab2026 \
+  --repository devops-go \
+  --output table
+```
+
+Observed result:
+
+```text
+Result
+--------
+1.0.0
+```
+
+The stable tag was removed.
+
+The 1.0.0 tag remained available.
+
+### 13.10. Validate the Manifest by Digest
+
+```bash
+docker buildx imagetools inspect "$ACR_IMAGE"
+```
+
+Observed result:
+
+```text
+Name:      acrdevopslab2026.azurecr.io/devops-go@sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+MediaType: application/vnd.docker.distribution.manifest.v2+json
+Digest:    sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+The remote manifest remained accessible.
+
+The digest did not change.
+
+The test confirmed that removing
+one tag did not delete the manifest.
+
+### 13.11. Remove the Last Remaining Tag
+
+The next operation removed the
+remaining 1.0.0 tag.
+
+```bash
+az acr repository untag \
+  --name acrdevopslab2026 \
+  --image devops-go:1.0.0
+```
+
+The purpose was to create an
+untagged manifest.
+
+An untagged manifest exists in
+the registry without an associated
+human-readable tag.
+
+### 13.12. Validate the Empty Tag List
+
+```bash
+az acr repository show-tags \
+  --name acrdevopslab2026 \
+  --repository devops-go \
+  --output json
+```
+
+Observed result:
+
+```json
+[]
+```
+
+The repository no longer contained
+any tags.
+
+This did not prove that the
+manifest had been deleted.
+
+### 13.13. List Manifest Metadata
+
+```bash
+az acr manifest list-metadata \
+  --registry acrdevopslab2026 \
+  --name devops-go \
+  --output json
+```
+
+The command retrieves manifest
+metadata for the selected repository.
+
+Unlike listing tags, this operation
+can reveal manifests that no longer
+have associated tags.
+
+The command displayed the Azure CLI
+preview warning and completed successfully.
+
+### 13.14. Observed Untagged Manifest
+
+```json
+[
+  {
+    "architecture": "amd64",
+    "changeableAttributes": {
+      "deleteEnabled": true,
+      "listEnabled": true,
+      "readEnabled": true,
+      "writeEnabled": true
+    },
+    "configMediaType": "application/vnd.docker.container.image.v1+json",
+    "createdTime": "2026-12-03T09:50:36.5621297Z",
+    "digest": "sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52",
+    "imageSize": 12024030,
+    "lastUpdateTime": "2026-12-03T09:50:36.6183482Z",
+    "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+    "os": "linux"
+  }
+]
+```
+
+The repository contained one
+remaining manifest.
+
+The manifest had no associated tags.
+
+### 13.15. Additional Manifest Metadata Analysis
+
+| Property | Observed value |
+|---|---|
+| architecture | amd64 |
+| os | linux |
+| imageSize | 12024030 |
+| Manifest format | Docker Distribution Schema 2 |
+| Configuration format | Docker image configuration V1 |
+| Manifest digest | Unchanged |
+
+The architecture and operating
+system identified the image
+platform as linux/amd64.
+
+### 13.16. ACR Image Size Verification
+
+The ACR metadata reported:
+
+```text
+imageSize: 12024030
+```
+
+The earlier raw manifest inspection
+reported the following compressed
+layer sizes:
+
+```text
+3,853,673
+3,261,432
+      925
+       93
+4,907,907
+---------
+12,024,030 bytes
+```
+
+The ACR imageSize value exactly
+matched the combined size of the
+five compressed filesystem layers.
+
+In this specific observed example,
+the imageSize value did not include
+the separately reported configuration
+and manifest sizes.
+
+This result was verified for the
+artifact examined in the lab.
+
+It should not be generalized into
+a complete registry billing model.
+
+### 13.17. Validate Untagged Manifest Availability
+
+```bash
+docker buildx imagetools inspect "$ACR_IMAGE"
+```
+
+The command completed successfully.
+
+The returned manifest digest remained:
+
+```text
+sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+This confirmed that the remote
+manifest remained available even
+after all tags were removed.
+
+### 13.18. Untagged Manifest Architecture
+
+```text
+Tag 1.0.0: Removed
+
+Tag stable: Removed
+
+        Untagged Manifest
+                |
+                +-- Image Configuration
+                |
+                +-- Filesystem Layer 1
+                +-- Filesystem Layer 2
+                +-- Filesystem Layer 3
+                +-- Filesystem Layer 4
+                +-- Filesystem Layer 5
+```
+
+The manifest could still be
+addressed directly through its digest.
+
+### 13.19. Untagged Manifests in CI/CD
+
+Consider a pipeline that repeatedly
+publishes an image under the latest tag.
+
+Illustrative lifecycle:
+
+```text
+Monday:
+latest -> Manifest A
+
+Tuesday:
+latest -> Manifest B
+          Manifest A becomes untagged
+
+Wednesday:
+latest -> Manifest C
+          Manifest A remains untagged
+          Manifest B becomes untagged
+```
+
+This assumes that each build
+produces a different manifest
+and that no additional tags
+reference the previous manifests.
+
+Repeated publishing can create
+a growing collection of untagged
+artifacts.
+
+Potential operational consequences include:
+
+- Increased storage usage
+- Accumulation of obsolete artifacts
+- Retention of outdated dependencies
+- More complex artifact management
+- Increased storage-related costs
+
+### 13.20. Retention and Cleanup Policies
+
+Organizations should define
+artifact retention requirements.
+
+A retention strategy may consider:
+
+- Application release history
+- Rollback requirements
+- Deployment references
+- Artifact age
+- Security requirements
+- Storage usage
+- Regulatory obligations
+- Registry service capabilities
+
+An untagged manifest is not
+necessarily unused.
+
+A deployment may reference it
+directly through its digest.
+
+Deleting such a manifest can
+break future deployments.
+
+Automated cleanup should therefore
+consider active deployment references
+and required rollback artifacts.
+
+Registry-native retention and
+locking features depend on
+supported service capabilities.
+
+No automatic retention policy
+or artifact lock was configured
+during this lesson.
+
+### 13.21. Delete the Manifest by Digest
+
+The remaining manifest was
+intentionally deleted from the
+isolated lab registry.
+
+```bash
+az acr repository delete \
+  --name acrdevopslab2026 \
+  --image "devops-go@${ACR_DIGEST}"
+```
+
+The command selects the manifest
+through its digest rather than a tag.
+
+The target digest had been retrieved
+and validated earlier.
+
+The --yes parameter was intentionally
+omitted to preserve interactive
+confirmation.
+
+### 13.22. Interactive Deletion Confirmation
+
+Azure CLI displayed:
+
+```text
+This operation will delete the manifest 'sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52'.
+Are you sure you want to continue? (y/n):
+```
+
+During the lab, the responses
+ye and yes were not accepted
+by the confirmation prompt.
+
+The CLI repeated the question.
+
+The response y was accepted.
+
+The deletion then completed.
+
+For automated workflows, the
+--yes parameter can bypass the
+interactive confirmation.
+
+Automated destructive operations
+should include appropriate target
+validation and safeguards.
+
+### 13.23. Validate Repository Deletion
+
+```bash
+az acr repository list \
+  --name acrdevopslab2026 \
+  --output json
+```
+
+Observed result:
+
+```json
+[]
+```
+
+The registry no longer returned
+any repositories.
+
+### 13.24. Validate Remote Manifest Unavailability
+
+```bash
+docker buildx imagetools inspect "$ACR_IMAGE"
+```
+
+Observed result:
+
+```text
+ERROR: acrdevopslab2026.azurecr.io/devops-go@sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52: not found
+```
+
+This error was the expected
+result of the deletion test.
+
+It confirmed that the previously
+accessible remote manifest was
+no longer available.
+
+Remote inspection was used instead
+of local image inspection.
+
+A locally cached image can remain
+available even after its remote
+manifest has been deleted.
+
+### 13.25. Validate Local Image Preservation
+
+```bash
+docker image ls devops-go
+
+docker image ls acrdevopslab2026.azurecr.io/devops-go
+```
+
+All eight original image references
+remained available.
+
+The two local ACR references
+also remained available:
+
+```text
+acrdevopslab2026.azurecr.io/devops-go:1.0.0
+acrdevopslab2026.azurecr.io/devops-go:stable
+```
+
+Both still referenced:
+
+```text
+Image ID: 2784a6d29380
+Disk usage: 24.5 MB
+```
+
+Deleting the remote manifest
+did not delete local Docker images.
+
+### 13.26. Local vs Remote Storage
+
+The final state after manifest
+deletion was:
+
+```text
+Azure Container Registry
+    |
+    +-- Registry still exists
+    +-- No listed repositories
+    +-- Target manifest unavailable
+
+Local Docker Storage
+    |
+    +-- devops-go:production
+    +-- ACR/devops-go:1.0.0
+    +-- ACR/devops-go:stable
+    +-- Seven other original images
+```
+
+Local Docker storage and remote
+registry storage are independent
+storage systems.
+
+A remote deletion operation does
+not automatically propagate into
+local Docker storage.
+
+### 13.27. Deletion Operation Comparison
+
+| Command | Target | Effect |
+|---|---|---|
+| docker image rm | Local Docker storage | Removes local references or image content |
+| az acr repository untag | Remote registry | Removes a tag reference |
+| az acr repository delete | Remote registry | Deletes selected artifact content or repository according to arguments |
+| az acr delete | Azure resource | Deletes the registry |
+| az group delete | Azure resource group | Deletes the group and contained resources |
+
+The selected arguments determine
+the exact deletion scope.
+
+Destructive operations must always
+be evaluated according to their
+target and expected consequences.
+
+---
+
+## 14. Lab 10 - Final Cleanup
+
+### 14.1. Cleanup Objectives
+
+The cleanup was designed to:
+
+- Remove temporary Azure resources.
+- Prevent further ACR service charges.
+- Preserve existing Azure resource groups.
+- Remove temporary local ACR references.
+- Remove registry authentication credentials.
+- Preserve all original Docker images.
+- Preserve application source code.
+
+### 14.2. Inspect Resource Group Contents
+
+Before deleting the resource group,
+its contents were inspected.
+
+```bash
+az resource list \
+  --resource-group rg-docker-acr-lab \
+  --query "[].{Name:name, Type:type, Location:location}" \
+  --output table
+```
+
+The command lists resources within
+the selected resource group.
+
+The query selects resource names,
+resource types and locations.
+
+Observed result:
+
+```text
+Name              Type                                    Location
+----------------  --------------------------------------  -----------
+acrdevopslab2026  Microsoft.ContainerRegistry/registries  northeurope
+```
+
+The resource group contained only
+the registry created for this lesson.
+
+### 14.3. Delete the Temporary Resource Group
+
+```bash
+az group delete --name rg-docker-acr-lab
+```
+
+This command deletes the selected
+resource group and its contained
+resources.
+
+The --yes parameter was omitted
+to preserve interactive confirmation.
+
+The --no-wait parameter was also
+omitted so that the command would
+wait for completion.
+
+Observed confirmation:
+
+```text
+Are you sure you want to perform this operation? (y/n): y
+```
+
+The deletion completed successfully.
+
+No other resource group was targeted.
+
+### 14.4. Validate Resource Group Deletion
+
+```bash
+az group exists --name rg-docker-acr-lab
+```
+
+Observed result:
+
+```text
+false
+```
+
+The temporary resource group no
+longer existed.
+
+### 14.5. Validate Registry Deletion
+
+```bash
+az acr list \
+  --query "[].{Name:name, ResourceGroup:resourceGroup, SKU:sku.name}" \
+  --output json
+```
+
+Observed result:
+
+```json
+[]
+```
+
+No ACR resources were returned
+from the active Azure subscription.
+
+The registry created for the lesson
+had been successfully removed.
+
+### 14.6. Validate Existing Resource Groups
+
+```bash
+az group list \
+  --query "[].{Name:name, Location:location}" \
+  --output table
+```
+
+Observed result:
+
+| Resource group | Location |
+|---|---|
+| rg-app-dev | westeurope |
+| NetworkWatcherRG | northeurope |
+| rg-terraform-state | northeurope |
+| rg-github-oidc-lab | northeurope |
+| AzureBackupRG_eastus_1 | eastus |
+
+All five previously existing
+resource groups remained present.
+
+This confirmed that the cleanup
+did not delete those resource groups.
+
+The resources inside those groups
+were not independently audited
+during this lesson.
+
+### 14.7. Azure Cost Considerations
+
+Deleting the temporary registry
+prevents future base service
+charges associated with that resource.
+
+Charges already incurred may
+still appear in Azure billing.
+
+The cleanup does not imply that
+the entire Azure subscription
+has no ongoing costs.
+
+Other existing resources may
+continue to generate charges.
+
+Actual incurred lab costs were
+not independently verified through
+Azure Cost Management.
+
+### 14.8. Validate Test Container Removal
+
+```bash
+docker ps -a --filter name=devops-go-acr-test
+```
+
+Observed result:
+
+```text
+CONTAINER ID   IMAGE   COMMAND   CREATED   STATUS   PORTS   NAMES
+```
+
+No matching container was returned.
+
+The test container no longer existed.
+
+### 14.9. Remove Local ACR References
+
+```bash
+docker image rm \
+  acrdevopslab2026.azurecr.io/devops-go:1.0.0 \
+  acrdevopslab2026.azurecr.io/devops-go:stable
+```
+
+Observed result:
+
+```text
+Untagged: acrdevopslab2026.azurecr.io/devops-go:1.0.0
+Untagged: acrdevopslab2026.azurecr.io/devops-go:stable
+Untagged: acrdevopslab2026.azurecr.io/devops-go@sha256:7156b61fbacff16f748c9a3e2194d387aa4dd3b4887e7a738b450b7aab0a4e52
+```
+
+Both temporary ACR tags were removed.
+
+Docker also removed the associated
+local repository digest reference.
+
+A separate digest removal command
+was not required.
+
+The original production image
+remained available through its
+original local tag.
+
+### 14.10. Why Force Removal Was Not Used
+
+The cleanup intentionally avoided:
+
+```text
+docker image rm --force
+docker image prune
+docker system prune
+```
+
+These commands were not required
+for the targeted cleanup.
+
+Broad cleanup commands can remove
+unrelated local artifacts.
+
+The exact temporary image references
+were selected instead.
+
+### 14.11. Remove Registry Authentication Credentials
+
+```bash
+docker logout acrdevopslab2026.azurecr.io
+```
+
+Observed result:
+
+```text
+Removing login credentials for acrdevopslab2026.azurecr.io
+```
+
+The command removes locally stored
+Docker authentication credentials
+for the specified registry.
+
+It does not log the user out of
+the Azure CLI session.
+
+It does not intentionally remove
+credentials for unrelated registries.
+
+### 14.12. Final Local Image Validation
+
+```bash
+docker image ls devops-go
+```
+
+All eight original images
+remained available.
+
+| Image | Image ID | Disk usage |
+|---|---|---:|
+| devops-go:hardened | ec540f0540e1 | 23.7 MB |
+| devops-go:healthcheck | 97be6513c414 | 23.7 MB |
+| devops-go:ignored | 2a068f33d297 | 327 MB |
+| devops-go:multi | ac833194a637 | 15.3 MB |
+| devops-go:patched | b276be2eb7a9 | 17.1 MB |
+| devops-go:production | 2784a6d29380 | 24.5 MB |
+| devops-go:secure | a2b106d42158 | 15.3 MB |
+| devops-go:single | d87b92699efa | 327 MB |
+
+The original production image
+retained its image ID and
+reported disk usage.
+
+### 14.13. Validate ACR Reference Removal
+
+```bash
+docker image ls acrdevopslab2026.azurecr.io/devops-go
+```
+
+The command returned an empty
+image listing.
+
+The temporary ACR image references
+had been removed successfully.
+
+### 14.14. Final Container Validation
+
+```bash
+docker ps -a
+```
+
+The final container listing
+contained one unrelated stopped
+hello-world container.
+
+```text
+Container ID: a830124e0dc7
+Image: hello-world
+Name: sharp_euclid
+Status: Exited (0)
+```
+
+The container was not associated
+with the ACR lesson.
+
+It was intentionally preserved.
+
+No ACR test container remained.
+
+### 14.15. Final Cleanup Summary
+
+| Resource or artifact | Final state |
+|---|---|
+| Temporary Azure resource group | Deleted |
+| Temporary Azure Container Registry | Deleted |
+| Remote image manifest | Deleted |
+| Remote image tags | Deleted |
+| Local ACR tag 1.0.0 | Removed |
+| Local ACR tag stable | Removed |
+| Local ACR digest reference | Removed |
+| Local ACR authentication credentials | Removed |
+| ACR test container | Removed |
+| Original eight Docker images | Preserved |
+| Existing five Azure resource groups | Preserved |
+| Existing hello-world container | Preserved |
+| Application source code | Preserved |
+
+---
+
+## 15. Production and Enterprise Considerations
+
+### 15.1. Registry Infrastructure
+
+A production registry should be
+designed according to application
+and organizational requirements.
+
+Important considerations include:
+
+- Appropriate Azure region
+- Service tier
+- Registry availability requirements
+- Network connectivity
+- Private endpoint requirements
+- Storage capacity
+- Image publishing frequency
+- Image retrieval frequency
+- Disaster recovery requirements
+
+The Basic SKU used in this lab
+was selected for learning purposes.
+
+It is not a universal recommendation
+for production environments.
+
+### 15.2. Identity and Access Management
+
+Production registry access should
+follow the principle of least privilege.
+
+Different workloads may require
+different access levels.
+
+For example:
+
+```text
+Build Pipeline:
+    Push and pull
+
+Deployment Workload:
+    Pull
+
+Artifact Maintenance Identity:
+    Controlled deletion
+
+Infrastructure Administrator:
+    Registry management
+```
+
+The exact Azure role definitions
+must match the selected registry
+permission mode.
+
+The registry admin account should
+remain disabled unless a justified
+requirement exists.
+
+### 15.3. CI/CD Integration
+
+A typical automated container
+publishing workflow may include:
+
+```text
+Git Push
+   |
+   v
+GitHub Actions Workflow
+   |
+   v
+Application Tests
+   |
+   v
+Docker Image Build
+   |
+   v
+Vulnerability Scan
+   |
+   v
+Registry Authentication
+   |
+   v
+Image Push
+   |
+   v
+Digest Recording
+   |
+   v
+Deployment
+```
+
+The workflow should stop or
+require approval when defined
+security or quality gates fail.
+
+This lesson performed the registry
+operations manually.
+
+Automated image publishing through
+GitHub Actions is the subject
+of the next lesson.
+
+### 15.4. Workload Identity Federation
+
+Supported workload identity
+federation mechanisms can reduce
+the need for long-lived Azure
+credentials in CI/CD pipelines.
+
+GitHub Actions can use OpenID
+Connect with appropriately
+configured Azure identities.
+
+The Azure identity must still
+receive the required permissions.
+
+Identity federation establishes
+authentication.
+
+It does not automatically grant
+registry authorization.
+
+OIDC-based registry publishing
+was not implemented in this lesson.
+
+### 15.5. Image Security
+
+Private image storage does not
+eliminate software vulnerabilities.
+
+A production image workflow
+should consider:
+
+- Vulnerability scanning
+- Dependency updates
+- Minimal runtime images
+- Non-root execution
+- Image provenance
+- Software Bill of Materials
+- Artifact signing
+- Deployment verification
+- Secret management
+
+The image used in this lesson
+was previously hardened and scanned.
+
+No new vulnerability scan,
+signature or SBOM was generated
+during the ACR lesson.
+
+### 15.6. Network Security
+
+A publicly reachable registry
+endpoint can require authentication.
+
+For stricter network isolation,
+organizations may require private
+endpoints and supported network
+restrictions.
+
+Private connectivity also requires
+correct DNS resolution and routing.
+
+The lab used public network access
+with anonymous pull disabled.
+
+Private networking was not
+implemented or tested.
+
+### 15.7. Artifact Retention
+
+A production retention policy
+must balance:
+
+- Storage efficiency
+- Deployment availability
+- Rollback requirements
+- Security requirements
+- Compliance requirements
+
+Artifacts referenced by active
+or rollback deployments must not
+be deleted without appropriate
+validation.
+
+Digest-pinned deployments require
+retention of the referenced manifests.
+
+### 15.8. Artifact Immutability
+
+Digest references identify
+specific manifest content.
+
+Tag locking and publishing
+policies can help prevent
+unintended tag reassignment.
+
+Content identity and artifact
+availability remain separate
+properties.
+
+An immutable content identifier
+does not prevent deletion of
+the referenced artifact.
+
+### 15.9. Monitoring and Auditing
+
+Production registry operations
+may require monitoring of:
+
+- Authentication failures
+- Authorization failures
+- Image publishing activity
+- Image retrieval activity
+- Artifact deletion
+- Storage utilization
+- Service availability
+- Network connectivity
+- Unexpected cost increases
+
+Monitoring and diagnostic
+configuration were not implemented
+during this temporary lab.
+
+### 15.10. Infrastructure as Code
+
+The registry was provisioned
+manually using Azure CLI.
+
+In a production environment,
+registry infrastructure can be
+managed through Infrastructure
+as Code.
+
+Examples include:
+
+- Terraform
+- Azure Bicep
+- Azure Resource Manager templates
+
+Infrastructure as Code can improve:
+
+- Deployment repeatability
+- Configuration review
+- Change tracking
+- Environment consistency
+- Controlled infrastructure updates
+
+The existing Terraform environments
+were not modified during this lesson.
+
+---
+
+## 16. Command Reference
+
+### 16.1. Azure Environment Commands
+
+| Command | Purpose |
+|---|---|
+| az version | Display Azure CLI version |
+| az account show | Inspect active Azure subscription |
+| az group list | List resource groups |
+| az group create | Create a resource group |
+| az group exists | Check resource group existence |
+| az group delete | Delete a resource group |
+| az resource list | List Azure resources |
+
+### 16.2. ACR Management Commands
+
+| Command | Purpose |
+|---|---|
+| az acr list | List container registries |
+| az acr check-name | Check registry name availability |
+| az acr create | Provision a registry |
+| az acr show | Inspect registry configuration |
+| az acr login | Authenticate Docker to ACR |
+| az acr repository list | List registry repositories |
+| az acr repository show-tags | List repository tags |
+| az acr repository untag | Remove a remote tag |
+| az acr repository delete | Delete selected registry artifacts |
+| az acr manifest show-metadata | Inspect manifest metadata |
+| az acr manifest list-metadata | List repository manifests |
+
+### 16.3. Azure Identity Commands
+
+| Command | Purpose |
+|---|---|
+| az ad signed-in-user show | Inspect current Entra user |
+| az role assignment list | Inspect Azure role assignments |
+
+### 16.4. Docker Commands
+
+| Command | Purpose |
+|---|---|
+| docker image ls | List local images |
+| docker tag | Create an additional image reference |
+| docker push | Publish an image |
+| docker pull | Retrieve an image |
+| docker image inspect | Inspect local image metadata |
+| docker buildx imagetools inspect | Inspect remote image metadata |
+| docker image rm | Remove local image references or images |
+| docker run | Create and start a container |
+| docker ps | List containers |
+| docker logs | Inspect container logs |
+| docker exec | Execute a command inside a container |
+| docker stop | Stop a running container |
+| docker rm | Remove a container |
+| docker logout | Remove registry authentication credentials |
+
+### 16.5. Bash and Python Commands
+
+| Command or syntax | Purpose |
+|---|---|
+| cd | Change the working directory |
+| echo | Display text or variable values |
+| VARIABLE=value | Assign a Bash variable |
+| $(command) | Capture command output |
+| ${VARIABLE} | Expand a variable within a string |
+| "$VARIABLE" | Expand a variable while preserving argument boundaries |
+| Pipe operator | Pass standard output to another command |
+| python3 -m json.tool | Parse and format JSON |
+
+### 16.6. Azure CLI Output Formats
+
+The lesson used several Azure CLI
+output formats.
+
+| Format | Purpose |
+|---|---|
+| table | Human-readable tabular output |
+| json | Structured data inspection |
+| tsv | Plain values suitable for shell variables |
+
+The --query parameter applies
+JMESPath filtering and projection.
+
+It can reduce output to the
+properties required by the
+current operation.
+
+---
+
+## 17. Observed Troubleshooting Summary
+
+### 17.1. Regional Registry Deployment Restriction
+
+Observed error:
+
+```text
+RequestDisallowedByAzure
+```
+
+The initial West Europe deployment
+was rejected by Azure.
+
+The registry was successfully
+deployed in North Europe.
+
+The resource group remained
+located in West Europe.
+
+### 17.2. Azure CLI Preview Warning
+
+Observed warning:
+
+```text
+Command group 'acr manifest' is in preview and under development.
+```
+
+The manifest commands completed
+successfully despite the warning.
+
+The warning identified the
+support status of the command group.
+
+It was not a registry operation failure.
+
+### 17.3. Invalid Docker Image Reference
+
+Observed error:
+
+```text
+invalid reference format
+```
+
+The ACR_DIGEST variable contained
+the correct manifest digest.
+
+The ACR_IMAGE variable was empty
+because its assignment had been skipped.
+
+Constructing the complete image
+reference resolved the problem.
+
+### 17.4. Interactive Deletion Confirmation
+
+The Azure CLI manifest deletion
+prompt required y or n.
+
+The responses ye and yes were
+not accepted during the lab.
+
+The response y allowed the
+operation to continue.
+
+### 17.5. Expected Remote Manifest Error
+
+Observed error:
+
+```text
+not found
+```
+
+This occurred after intentional
+manifest deletion.
+
+The error confirmed that the
+remote manifest was no longer
+available.
+
+It was an expected validation
+result rather than an unresolved
+registry failure.
+
+---
+
+## 18. Key Technical Conclusions
+
+Azure Container Registry is a
+managed artifact storage and
+distribution service.
+
+It does not execute application
+containers.
+
+Azure authentication establishes
+identity.
+
+Azure authorization determines
+permitted operations.
+
+Public network accessibility does
+not imply anonymous registry access.
+
+Registry names and login servers
+identify remote publishing targets.
+
+Docker tagging creates additional
+references without rebuilding
+the underlying application image.
+
+A manifest references image
+configuration and filesystem layers.
+
+The image configuration digest
+and manifest digest identify
+different objects.
+
+Compressed registry layer sizes
+and local Docker disk usage
+represent different measurements.
+
+Multiple tags can reference the
+same manifest.
+
+Tags can be mutable.
+
+Digest references identify specific
+manifest content.
+
+A digest reference does not
+guarantee permanent artifact availability.
+
+Removing a tag does not necessarily
+delete its manifest.
+
+A manifest can remain accessible
+without any associated tags.
+
+Deleting a remote manifest does
+not delete locally cached images.
+
+Registry cleanup and local Docker
+cleanup are separate operations.
+
+Deleting stored artifacts does
+not eliminate the base service
+cost of an active registry.
+
+Destructive operations should be
+preceded and followed by explicit
+validation.
+
+---
+
+## 19. Lesson Completion
+
+Lesson 9 - Azure Container Registry (ACR)
+
+Completion date:
+
+```text
+December 3, 2026
+```
+
+Practical labs completed:
+
+- [x] Environment validation
+- [x] Azure Container Registry provisioning
+- [x] Registry authentication
+- [x] Azure RBAC inspection
+- [x] Docker image tagging
+- [x] Docker image publishing
+- [x] Repository and tag inspection
+- [x] Manifest and filesystem layer analysis
+- [x] Image retrieval
+- [x] Application runtime validation
+- [x] Digest-based image retrieval
+- [x] Multiple tag management
+- [x] Untagged manifest validation
+- [x] Manifest deletion
+- [x] Azure resource cleanup
+- [x] Local Docker cleanup
+- [x] Registry credential cleanup
+- [x] Final resource and image validation
+
+Final environment state:
+
+- All temporary ACR resources were removed.
+- All temporary local ACR references were removed.
+- All eight original Docker images were preserved.
+- All five previously existing Azure resource groups remained present.
+- The original application source code was preserved.
+- The unrelated stopped hello-world container was preserved.
+
+The lesson successfully demonstrated the complete manual
+container image lifecycle using Azure Container Registry.
+
+The next lesson will integrate container image building,
+security validation and registry publishing into an
+automated GitHub Actions workflow.
+
+Next lesson:
+
+Lesson 10 - Docker CI/CD with GitHub Actions
