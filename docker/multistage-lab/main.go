@@ -6,10 +6,12 @@ import (
     "net/http"
 )
 
+func helloHandler(w http.ResponseWriter, r *http.Request) {
+    fmt.Fprintln(w, "Hello from Docker Multi-stage Build Lab!")
+}
+
 func main() {
-    http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-        fmt.Fprintln(w, "Hello from Docker Multi-stage Build Lab!")
-    })
+    http.HandleFunc("/", helloHandler)
 
     log.Println("Server listening on port 8080")
 
