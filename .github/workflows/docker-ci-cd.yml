@@ -36,3 +36,11 @@ jobs:
             --workdir /app \
             golang:1.27.4-alpine \
             go test -v -count=1 ./...
+
+      - name: Build production Docker image
+        run: |
+          docker build \
+            --pull \
+            --file docker/multistage-lab/Dockerfile.production \
+            --tag devops-go:ci \
+            docker/multistage-lab
