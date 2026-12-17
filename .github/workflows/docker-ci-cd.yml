@@ -44,3 +44,70 @@ jobs:
             --file docker/multistage-lab/Dockerfile.production \
             --tag devops-go:ci \
             docker/multistage-lab
+
+      - name: Inspect production Docker image
+        run: |
+          docker image ls devops-go:ci
+
+          docker image inspect devops-go:ci \
+            --format 'Image ID: {{.Id}}
+          OS: {{.Os}}
+          Architecture: {{.Architecture}}
+          Size in bytes: {{.Size}}
+          User: {{.Config.User}}
+          Entrypoint: {{json .Config.Entrypoint}}
+          Command: {{json .Config.Cmd}}
+          Healthcheck: {{json .Config.Healthcheck}}'
+
+      - name: Smoke test production container
+        shell: bash
+        run: |
+          CONTAINER_NAME="devops-go-ci-test"
+
+          trap 'docker logs "$CONTAINER_NAME" || true; docker rm -f "$CONTAINER_NAME" || true' EXIT
+
+          docker run -d \
+            --name "$CONTAINER_NAME" \
+            --cpus=0.5 \
+            --memory=128m \
+            --memory-swap=128m \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            -p 127.0.0.1:8080:8080 \
+            devops-go:ci
+
+          for attempt in $(seq 1 15); do
+            HEALTH=$(docker inspect \
+              --format '{{.State.Health.Status}}' \
+              "$CONTAINER_NAME")
+
+            echo "Healthcheck attempt $attempt: $HEALTH"
+
+            if [ "$HEALTH" = "healthy" ]; then
+              break
+            fi
+
+            sleep 2
+          done
+
+          if [ "$HEALTH" != "healthy" ]; then
+            echo "Container failed to become healthy"
+            exit 1
+          fi
+
+          RESPONSE=$(curl --fail --silent --show-error \
+            --max-time 5 http://127.0.0.1:8080/)
+
+          EXPECTED="Hello from Docker Multi-stage Build Lab!"
+
+          echo "Expected response: $EXPECTED"
+          echo "Actual response: $RESPONSE"
+
+          if [ "$RESPONSE" != "$EXPECTED" ]; then
+            echo "Smoke test failed"
+            exit 1
+          fi
+
+          echo "Smoke test passed"
