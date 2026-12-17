@@ -55,7 +55,7 @@ jobs:
           Architecture: {{.Architecture}}
           Size in bytes: {{.Size}}
           User: {{.Config.User}}
-          Entrypoint: {{json .Config.Entrypoint}}
+          Entrypoint: {{json (index .Config "Entrypoint")}}
           Command: {{json .Config.Cmd}}
           Healthcheck: {{json .Config.Healthcheck}}'
 
