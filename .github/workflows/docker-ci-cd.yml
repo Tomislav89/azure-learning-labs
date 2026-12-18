@@ -126,3 +126,36 @@ jobs:
           exit-code: '1'
         env:
           TRIVY_IMAGE_SRC: docker
+
+      - name: Version production Docker image
+        shell: bash
+        run: |
+          IMAGE_NAME="devops-go"
+          IMAGE_TAG="$GITHUB_SHA"
+          ACR_LOGIN_SERVER="acrdockercicdlab2026.azurecr.io"
+
+          FULL_IMAGE_NAME="${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${IMAGE_TAG}"
+
+          echo "Git commit SHA: $GITHUB_SHA"
+          echo "Source image: ${IMAGE_NAME}:ci"
+          echo "Versioned image: $FULL_IMAGE_NAME"
+
+          docker tag "${IMAGE_NAME}:ci" "$FULL_IMAGE_NAME"
+
+          docker image ls "$ACR_LOGIN_SERVER/$IMAGE_NAME"
+
+          SOURCE_IMAGE_ID=$(docker image inspect \
+            --format '{{.Id}}' "${IMAGE_NAME}:ci")
+
+          VERSIONED_IMAGE_ID=$(docker image inspect \
+            --format '{{.Id}}' "$FULL_IMAGE_NAME")
+
+          echo "Source image ID: $SOURCE_IMAGE_ID"
+          echo "Versioned image ID: $VERSIONED_IMAGE_ID"
+
+          if [ "$SOURCE_IMAGE_ID" != "$VERSIONED_IMAGE_ID" ]; then
+            echo "Image identity validation failed"
+            exit 1
+          fi
+
+          echo "Image identity validation passed"
