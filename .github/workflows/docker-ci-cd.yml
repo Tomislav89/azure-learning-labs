@@ -159,3 +159,54 @@ jobs:
           fi
 
           echo "Image identity validation passed"
+
+      - name: Export production Docker image
+        shell: bash
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          IMAGE_NAME="devops-go"
+          IMAGE_TAG="$GITHUB_SHA"
+          ACR_LOGIN_SERVER="acrdockercicdlab2026.azurecr.io"
+
+          FULL_IMAGE_NAME="${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${IMAGE_TAG}"
+
+          ARTIFACT_DIR="$RUNNER_TEMP/docker-image-artifact"
+
+          mkdir -p "$ARTIFACT_DIR"
+
+          docker save \
+            --output "$ARTIFACT_DIR/production-image.tar" \
+            "$FULL_IMAGE_NAME"
+
+          docker image inspect \
+            --format '{{.Id}}' "$FULL_IMAGE_NAME" \
+            > "$ARTIFACT_DIR/image-id.txt"
+
+          (
+            cd "$ARTIFACT_DIR"
+            sha256sum production-image.tar > production-image.tar.sha256
+            sha256sum --check production-image.tar.sha256
+          )
+
+          echo "Exported image: $FULL_IMAGE_NAME"
+          echo "Original image ID:"
+          cat "$ARTIFACT_DIR/image-id.txt"
+
+          echo "Archive checksum:"
+          cat "$ARTIFACT_DIR/production-image.tar.sha256"
+
+          echo "Artifact directory contents:"
+          ls -lh "$ARTIFACT_DIR"
+
+      - name: Upload production Docker image artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-docker-image
+          path: |
+            ${{ runner.temp }}/docker-image-artifact/production-image.tar
+            ${{ runner.temp }}/docker-image-artifact/production-image.tar.sha256
+            ${{ runner.temp }}/docker-image-artifact/image-id.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 6
