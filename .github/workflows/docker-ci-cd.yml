@@ -200,7 +200,7 @@ jobs:
 
       - name: Upload production Docker image artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: production-docker-image
           path: |
@@ -223,7 +223,7 @@ jobs:
 
     steps:
       - name: Download production Docker image artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: production-docker-image
           path: ${{ runner.temp }}/docker-image-artifact
@@ -267,3 +267,25 @@ jobs:
           fi
 
           echo "Image identity validation passed"
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.ACR_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.ACR_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.ACR_AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to Azure Container Registry
+        run: |
+          az acr login --name acrdockercicdlab2026
+
+      - name: Publish production Docker image
+        shell: bash
+        run: |
+          FULL_IMAGE_NAME="acrdockercicdlab2026.azurecr.io/devops-go:${GITHUB_SHA}"
+
+          echo "Publishing image: $FULL_IMAGE_NAME"
+
+          docker push "$FULL_IMAGE_NAME"
+
+          echo "Docker image published successfully"
