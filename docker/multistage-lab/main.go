@@ -7,7 +7,7 @@ import (
 )
 
 func helloHandler(w http.ResponseWriter, r *http.Request) {
-    fmt.Fprintln(w, "Hello from Docker Multi-stage Build Lab!")
+    fmt.Fprintln(w, "Intentional CI failure!")
 }
 
 func main() {
